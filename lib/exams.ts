@@ -236,6 +236,12 @@ export interface AdminExamResult {
   correct_count: number | null; score_percent: number | null; passed: boolean | null;
   focus_events: number; total_questions: number;
 }
+/** Headline numbers shown above an exam's or practice set's student list. */
+export interface AssessmentSummary {
+  eligible: number; appeared: number; in_progress: number; not_started: number;
+  passed: number; failed: number; average_percent: number | null;
+}
+export interface AssessmentStudentRef { student_id: string; full_name: string; phone: string | null }
 export interface AdminAnswerReview {
   id: string; exam_id: string; student_id: string; full_name: string; exam_title: string;
   submitted_at: string; result_published_at: string | null;
@@ -250,6 +256,31 @@ export async function adminExamResults(examId: string) {
       a.focus_events,jsonb_array_length(a.questions) AS total_questions
       FROM exam_attempts a JOIN profiles p ON p.id=a.student_id JOIN exams e ON e.id=a.exam_id
       JOIN modules m ON m.id=e.module_id WHERE a.exam_id=$1 ORDER BY a.started_at DESC`, [examId])).rows as AdminExamResult[];
+  });
+}
+/** Who could take this exam (students of its courses), who appeared, and how they did. */
+export async function adminExamSummary(examId: string): Promise<{ summary: AssessmentSummary; not_started: AssessmentStudentRef[] }> {
+  if (!isUuid(examId)) throw new LearningError('Invalid exam.');
+  return inTransaction(async (db) => {
+    await finalizeExpired(db, examId);
+    if (!(await db.query('SELECT 1 FROM exams WHERE id=$1', [examId])).rowCount) throw new LearningError('Exam not found.', 404);
+    const people = (await db.query(`SELECT pr.id AS student_id, pr.full_name, pr.phone,
+        a.id AS attempt_id, a.submitted_at, a.score_percent::float AS score, a.passed
+      FROM profiles pr LEFT JOIN exam_attempts a ON a.student_id=pr.id AND a.exam_id=$1
+      WHERE pr.role='student' AND (a.id IS NOT NULL OR pr.course_id IN (SELECT course_id FROM exam_courses WHERE exam_id=$1))
+      ORDER BY pr.full_name`, [examId])).rows;
+    const done = people.filter((p) => p.submitted_at);
+    const scored = done.filter((p) => p.score !== null);
+    return {
+      summary: {
+        eligible: people.length, appeared: done.length,
+        in_progress: people.filter((p) => p.attempt_id && !p.submitted_at).length,
+        not_started: people.filter((p) => !p.attempt_id).length,
+        passed: done.filter((p) => p.passed).length, failed: done.filter((p) => !p.passed).length,
+        average_percent: scored.length ? Math.round(scored.reduce((n, p) => n + p.score, 0) / scored.length * 100) / 100 : null,
+      },
+      not_started: people.filter((p) => !p.attempt_id).map(({ student_id, full_name, phone }) => ({ student_id, full_name, phone })),
+    };
   });
 }
 export async function adminAnswerReview(examId: string, attemptId: string): Promise<AdminAnswerReview> {

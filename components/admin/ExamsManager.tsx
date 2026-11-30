@@ -4,6 +4,7 @@ import { api } from './api';
 import { useCopy } from '@/components/help/i18n';
 import ExamResults from './ExamResults';
 import ScopeResults from './ScopeResults';
+import PracticeResults from './PracticeResults';
 import EditorDrawer from './EditorDrawer';
 import { useAdminDraft } from './UnsavedChanges';
 import { classInput, classInstant } from '@/lib/class-calendar';
@@ -30,6 +31,7 @@ export default function ExamsManager() {
   const [panel, setPanel] = useState<'question' | 'import' | 'exam' | 'practice' | 'bank' | null>(null);
   const baseline = useRef(''); const resultHeading = useRef<HTMLHeadingElement>(null);
   const [resultExam, setResultExam] = useState<ExamSummary | null>(null);
+  const [resultKind, setResultKind] = useState<'exam' | 'practice'>('exam'); const [resultPractice, setResultPractice] = useState<PracticeSummary | null>(null);
   const load = useCallback(async () => {
     const [a, b, c, d, e] = await Promise.all([api<{ courses: Course[] }>('/api/admin/courses'), api<{ modules: Module[] }>('/api/admin/modules'), api<{ exams: ExamSummary[] }>('/api/admin/exams'), api<{ practice: PracticeSummary[] }>('/api/admin/practice'), api<{ banks: QuestionBankSummary[] }>('/api/admin/question-banks')]);
     setCourses(a.courses); setModules(b.modules); setExams(c.exams); setPractice(d.practice); setBanks(e.banks);
@@ -100,7 +102,8 @@ export default function ExamsManager() {
     setPickBanks(item ? banks.map((b) => b.id) : []);
     setPracticeDraft(value); setPracticeId(item?.id || null); baseline.current = JSON.stringify(value); setPanel('practice'); setError('');
   }
-  function openResults(exam: ExamSummary) { chooseView('results'); setResultExam(exam); }
+  function openResults(exam: ExamSummary) { chooseView('results'); setResultKind('exam'); setResultExam(exam); }
+  function openPracticeResults(item: PracticeSummary) { chooseView('results'); setResultKind('practice'); setResultPractice(item); }
   const shownExams = exams.filter((e) => (!courseId || e.course_ids?.includes(courseId)) && (!moduleId || e.module_id === moduleId));
   const shownPractice = practice.filter((x) => (!courseId || x.course_ids?.includes(courseId)) && (!moduleId || x.module_id === moduleId));
   const courseNames = (ids?: string[]) => (ids || []).map((id) => courses.find((c) => c.id === id)?.title).filter(Boolean).join(', ');
@@ -132,12 +135,22 @@ export default function ExamsManager() {
       <p>{t('Students can retake a practice exam as many times as they like and see their result straight away. It stays available until you delete it. Practice never affects real exam results.', 'छात्र अभ्यास परीक्षा जितनी बार चाहें दे सकते हैं और तुरंत परिणाम देखते हैं। जब तक आप हटाएँ नहीं, यह उपलब्ध रहती है। अभ्यास का असली परीक्षा परिणाम पर कोई असर नहीं पड़ता।')}</p>
       {!shownPractice.length && <p>{t('No practice exams match this selection.', 'इस चयन में कोई अभ्यास परीक्षा नहीं है।')}</p>}
       {shownPractice.map((x) => <article key={x.id} className="ui-card ui-card-pad space-y-3"><h3 className="ui-h2 break-words">{x.title}</h3><dl className="text-sm space-y-0.5"><div><dt className="inline font-semibold">{t('Course', 'कोर्स')}: </dt><dd className="inline">{courseNames(x.course_ids) || '—'}</dd></div><div><dt className="inline font-semibold">{t('Module', 'मॉड्यूल')}: </dt><dd className="inline">{x.module_title}</dd></div></dl><p>{x.question_count} {t('questions', 'प्रश्न')} · {t('Pass', 'उत्तीर्ण')}: {x.pass_percent}% · {x.is_published ? t('Published', 'प्रकाशित') : t('Draft', 'ड्राफ्ट')}</p><p className="ui-muted">{x.attempts || 0} {t('attempts by', 'प्रयास,')} {x.students || 0} {t('students', 'छात्रों के')}</p><div className="flex flex-wrap gap-2">
+        <button className="ui-btn ui-btn-primary" disabled={busy} onClick={() => openPracticeResults(x)}>{t('View results', 'परिणाम देखें')}</button>
         <button className="ui-btn" disabled={busy} onClick={() => openPractice(x)}>{t('Edit', 'बदलें')}</button>
         <button className="ui-btn" disabled={busy} onClick={() => void run(async () => { await api(`/api/admin/practice/${x.id}`, 'PATCH', { is_published: !x.is_published }); await load(); })}>{x.is_published ? t('Unpublish', 'प्रकाशन हटाएँ') : t('Publish', 'प्रकाशित करें')}</button>
         <button className="ui-btn" disabled={busy} onClick={() => { if (window.confirm(t('Delete this practice exam? Students lose access and all their practice attempts on it are removed. This cannot be undone.', 'यह अभ्यास परीक्षा हटाएँ? छात्रों की पहुँच बंद होगी और इस पर उनके सभी अभ्यास प्रयास मिट जाएँगे। इसे वापस नहीं किया जा सकता।'))) void run(async () => { await api(`/api/admin/practice/${x.id}`, 'DELETE'); await load(); }); }}>{t('Delete', 'हटाएँ')}</button>
       </div></article>)}
     </>}
-    {view === 'results' && <><h2 ref={resultHeading} tabIndex={-1} className="ui-h2" style={{ scrollMarginTop: 100 }}>{t('Examination results', 'परीक्षा परिणाम')}{resultExam ? ` · ${resultExam.title}` : ''}</h2><label>{t('Choose examination', 'परीक्षा चुनें')}<select className="ui-field" value={resultExam?.id || ''} onChange={(e) => setResultExam(exams.find((x) => x.id === e.target.value) || null)}><option value="">{t('Choose examination', 'परीक्षा चुनें')}</option>{shownExams.map((x) => <option key={x.id} value={x.id}>{x.title} — {courseNames(x.course_ids)} · {x.module_title}</option>)}</select></label>{courseId ? <ScopeResults key={`${courseId}:${moduleId}`} courseId={courseId} moduleId={moduleId} onOpenExam={(id) => setResultExam(exams.find((x) => x.id === id) || null)} /> : <p>{t('Choose a course (and optionally a module) above to publish results for all its exams at once.', 'किसी कोर्स (और चाहें तो मॉड्यूल) को चुनें, ताकि उसकी सभी परीक्षाओं के परिणाम एक साथ प्रकाशित हों।')}</p>}{resultExam && <ExamResults key={resultExam.id} examId={resultExam.id} />}</>}
+    {view === 'results' && <><h2 ref={resultHeading} tabIndex={-1} className="ui-h2" style={{ scrollMarginTop: 100 }}>{resultKind === 'practice' ? t('Practice results', 'अभ्यास परिणाम') : t('Examination results', 'परीक्षा परिणाम')}{(resultKind === 'practice' ? resultPractice : resultExam) ? ` · ${(resultKind === 'practice' ? resultPractice : resultExam)!.title}` : ''}</h2>
+      <div className="flex gap-2" role="group" aria-label={t('Kind of assessment', 'मूल्यांकन का प्रकार')}>{([['exam', 'Exams', 'परीक्षाएँ'], ['practice', 'Practice', 'अभ्यास']] as const).map(([k, en, hi]) => <button key={k} aria-pressed={resultKind === k} className={`ui-btn ${resultKind === k ? 'ui-btn-primary' : ''}`} onClick={() => setResultKind(k)}>{t(en, hi)}</button>)}</div>
+      {resultKind === 'exam' ? <>
+        <label>{t('Choose examination', 'परीक्षा चुनें')}<select className="ui-field" value={resultExam?.id || ''} onChange={(e) => setResultExam(exams.find((x) => x.id === e.target.value) || null)}><option value="">{t('Choose examination', 'परीक्षा चुनें')}</option>{shownExams.map((x) => <option key={x.id} value={x.id}>{x.title} — {courseNames(x.course_ids)} · {x.module_title}</option>)}</select></label>
+        {courseId ? <ScopeResults key={`${courseId}:${moduleId}`} courseId={courseId} moduleId={moduleId} onOpenExam={(id) => setResultExam(exams.find((x) => x.id === id) || null)} /> : <p>{t('Choose a course (and optionally a module) above to publish results for all its exams at once.', 'किसी कोर्स (और चाहें तो मॉड्यूल) को चुनें, ताकि उसकी सभी परीक्षाओं के परिणाम एक साथ प्रकाशित हों।')}</p>}
+        {resultExam && <>{!resultExam.published_at && <button className="ui-btn" onClick={() => openExam(resultExam)}>{t('Edit draft', 'ड्राफ्ट बदलें')}</button>}{resultExam.published_at && <p className="ui-muted">{t('A published exam is locked so past results stay fair. Create a new exam to change its questions.', 'प्रकाशित परीक्षा बदली नहीं जा सकती ताकि पुराने परिणाम सही रहें। प्रश्न बदलने के लिए नई परीक्षा बनाएँ।')}</p>}<ExamResults key={resultExam.id} examId={resultExam.id} /></>}
+      </> : <>
+        <label>{t('Choose practice exam', 'अभ्यास परीक्षा चुनें')}<select className="ui-field" value={resultPractice?.id || ''} onChange={(e) => setResultPractice(practice.find((x) => x.id === e.target.value) || null)}><option value="">{t('Choose practice exam', 'अभ्यास परीक्षा चुनें')}</option>{shownPractice.map((x) => <option key={x.id} value={x.id}>{x.title} — {courseNames(x.course_ids)} · {x.module_title}</option>)}</select></label>
+        {resultPractice ? <PracticeResults key={resultPractice.id} practiceId={resultPractice.id} onEdit={() => openPractice(practice.find((x) => x.id === resultPractice.id) || resultPractice)} /> : <p>{t('Choose a practice exam to see who has taken it and how they did.', 'अभ्यास परीक्षा चुनें, ताकि दिखे किसने दी और कैसा किया।')}</p>}
+      </>}</>}
     {panel && <EditorDrawer title={panel === 'bank' ? (bankName?.id ? t('Rename question bank', 'प्रश्न बैंक का नाम बदलें') : t('New question bank', 'नया प्रश्न बैंक')) : panel === 'question' ? (questionId ? t('Edit bank question', 'बैंक प्रश्न बदलें') : t('Add question', 'प्रश्न जोड़ें')) : panel === 'import' ? t('Import Word questions', 'Word प्रश्न आयात करें') : panel === 'practice' ? (practiceId ? t('Edit practice exam', 'अभ्यास परीक्षा बदलें') : t('Create practice exam', 'अभ्यास परीक्षा बनाएँ')) : editId ? t('Edit draft exam', 'ड्राफ्ट परीक्षा बदलें') : t('Create exam', 'परीक्षा बनाएँ')} onClose={closePanel} busy={busy}>
       {error && <p role="alert">{error}</p>}
 {panel === 'question' && <>      <form className="ui-card ui-card-pad space-y-3" onSubmit={(e) => { e.preventDefault(); void run(async () => {

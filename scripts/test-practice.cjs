@@ -84,6 +84,27 @@ const { setup, load } = require('./lms-test-harness.cjs');
     // real exams are untouched
     assert.equal((await pool.query('SELECT COUNT(*)::int n FROM exam_attempts')).rows[0].n, 0);
 
+    // admin results: s1 completed (best 100, latest 0), s2 never started, outsider (course B) is not listed
+    const res = await practice.adminPracticeResults(p.id);
+    assert.equal(res.summary.eligible, 2); assert.equal(res.summary.appeared, 1); assert.equal(res.summary.not_started, 2 - 1); assert.equal(res.summary.in_progress, 0);
+    assert.equal(res.summary.passed, 1); assert.equal(res.summary.average_percent, 100);
+    const r1 = res.students.find((x) => x.student_id === s1); const r2 = res.students.find((x) => x.student_id === s2);
+    assert.equal(r1.status, 'completed'); assert.equal(r1.attempts, 5); assert.equal(r1.best_percent, 100); assert.equal(r1.last_percent, 0); assert.equal(r1.passed, true);
+    assert.equal(r2.status, 'not_started'); assert.equal(r2.attempts, 0); assert.equal(r2.passed, null);
+    assert.equal(res.students.some((x) => x.student_id === outsider), false, 'other course is not listed');
+    // an unfinished attempt shows as in progress
+    await practice.practiceAttempt({ practiceId: p.id, courseId: A, studentId: s2, action: 'start' });
+    const mid = await practice.adminPracticeResults(p.id);
+    assert.equal(mid.students.find((x) => x.student_id === s2).status, 'in_progress'); assert.equal(mid.summary.in_progress, 1); assert.equal(mid.summary.appeared, 1);
+    await pool.query('DELETE FROM practice_attempts WHERE student_id=$1', [s2]);
+    // click-through: every finished attempt with saved questions, answers and the key
+    const det = await practice.adminPracticeStudentAttempts(p.id, s1);
+    assert.equal(det.attempts.length, 5); assert.equal(det.attempts[det.attempts.length - 1].grade.score_percent, 75);
+    assert.equal(det.attempts[0].grade.questions[0].correct_answer !== undefined, true);
+    assert.equal((await practice.adminPracticeStudentAttempts(p.id, s2)).attempts.length, 0);
+    await assert.rejects(practice.adminPracticeStudentAttempts(p.id, 'nope'), /not found/);
+    await assert.rejects(practice.adminPracticeResults('00000000-0000-4000-8000-000000000000'), /not found/);
+
     // admin stats, unpublish hides (attempts kept), republish restores
     const stat = (await practice.adminPractice(A))[0]; assert.equal(stat.attempts, 5); assert.equal(stat.students, 1);
     await practice.setPracticePublished(p.id, false);
