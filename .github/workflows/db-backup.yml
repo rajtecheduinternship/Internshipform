@@ -1,0 +1,85 @@
+# Daily encrypted backup of the production database, plus an alarm if students disappear.
+# Needs two repository secrets (Settings -> Secrets and variables -> Actions):
+#   BACKUP_DATABASE_URL  Supabase *session pooler* URL (port 5432), e.g. postgresql://postgres.xxx:PASSWORD@aws-1-...pooler.supabase.com:5432/postgres
+#   BACKUP_PASSPHRASE    long random passphrase; keep a copy outside GitHub. Needed to decrypt a backup.
+# Restore steps: docs/data-recovery.md
+name: Daily database backup
+
+on:
+  schedule:
+    - cron: '30 20 * * *' # 02:00 IST, before any 03:00 UTC jobs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Check secrets
+        run: |
+          test -n "$DATABASE_URL" || { echo "::error::Add the BACKUP_DATABASE_URL repository secret"; exit 1; }
+          test -n "$PASSPHRASE" || { echo "::error::Add the BACKUP_PASSPHRASE repository secret"; exit 1; }
+
+      - name: Dump database (Postgres 17 client)
+        run: |
+          docker run --rm -e DATABASE_URL -v "$PWD:/out" postgres:17 \
+            pg_dump "$DATABASE_URL" --format=custom --no-owner --no-privileges --schema=public --file=/out/db.dump
+          tables=$(docker run --rm -v "$PWD:/out" postgres:17 pg_restore --list /out/db.dump | grep -c 'TABLE DATA')
+          echo "Dumped $(du -h db.dump | cut -f1), $tables tables with data"
+          test "$tables" -gt 5 || { echo "::error::Backup looks empty"; exit 1; }
+
+      - name: Encrypt
+        run: |
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASSPHRASE" \
+            --symmetric --cipher-algo AES256 --output "db-$(date -u +%Y%m%d-%H%M).dump.gpg" db.dump
+          rm db.dump
+
+      - name: Upload backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-backup-${{ github.run_id }}
+          path: db-*.dump.gpg
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Count students
+        id: count
+        run: |
+          n=$(docker run --rm -e DATABASE_URL postgres:17 psql "$DATABASE_URL" -Atc "select count(*) from profiles where role='student'")
+          echo "students=$n" >> "$GITHUB_OUTPUT"
+          echo "Students now: $n"
+
+      - name: Load yesterday's count
+        uses: actions/cache/restore@v4
+        with:
+          path: student-count.txt
+          key: student-count-${{ github.run_id }}
+          restore-keys: student-count-
+
+      - name: Alarm if students dropped
+        run: |
+          now=${{ steps.count.outputs.students }}
+          prev=$(cat student-count.txt 2>/dev/null || echo 0)
+          echo "Previous: $prev, now: $now"
+          echo "$now" > student-count.txt
+          if [ "$prev" -gt 0 ] && [ $((now * 100)) -lt $((prev * 95)) ]; then
+            echo "::error::Student count fell from $prev to $now (more than 5%). Restore from the previous backup: docs/data-recovery.md"
+            echo "DROPPED=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Save count
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: student-count.txt
+          key: student-count-${{ github.run_id }}
+
+      - name: Fail run so GitHub emails you
+        if: env.DROPPED == '1'
+        run: exit 1
