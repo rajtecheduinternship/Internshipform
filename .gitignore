@@ -42,3 +42,8 @@ next-env.d.ts
 
 # Local setup guide
 SETUP.md
+
+# personal student data and local DB backups
+import-data/
+*.dump
+*.dump.gpg
