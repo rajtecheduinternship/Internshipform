@@ -61,6 +61,12 @@ const { setup, load } = require('./lms-test-harness.cjs');
     assert.equal(results[0].score_percent, null); assert.equal(results[1].score_percent, null);
     assert.equal((await exams.adminAnswerReview(exam.id, one.id)).grade.score_percent, 100);
     assert.equal((await exams.adminExamResults(exam.id))[0].focus_events, 1);
+    // admin summary: both students are assigned (course a); only `student` appeared and passed (100%), `second` has not started
+    const sum = await exams.adminExamSummary(exam.id);
+    assert.equal(sum.summary.eligible, 2); assert.equal(sum.summary.appeared, 1); assert.equal(sum.summary.passed, 1); assert.equal(sum.summary.failed, 0);
+    assert.equal(sum.summary.not_started, 1); assert.equal(sum.summary.in_progress, 0); assert.equal(sum.summary.average_percent, 100);
+    assert.deepEqual(sum.not_started.map((x) => x.student_id), [second]);
+    await assert.rejects(exams.adminExamSummary('00000000-0000-4000-8000-000000000000'), /not found/);
     await exams.publishExam(exam.id, false); await assert.rejects(exams.attemptExam(args), /not available/);
     await exams.publishExam(exam.id, true); assert.equal((await exams.attemptExam(args)).id, one.id);
     exam = await exams.saveExam({ ...data, title: 'Expiry', requires_module_completion: false }); await exams.publishExam(exam.id, true);

@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import { getPgPool } from '@/lib/db';
 import { isUuid } from '@/lib/lms';
 import { LearningError, text } from '@/lib/learning-errors';
-import { gradeAttempt, type Questions } from '@/lib/exams';
+import { gradeAttempt, type Questions, type AssessmentSummary } from '@/lib/exams';
 
 /**
  * Practice exams: untimed module practice. A student may retake as often as they like and sees the
@@ -89,6 +89,56 @@ export async function deletePractice(id: unknown) {
   if (!isUuid(id)) throw new LearningError('Practice exam not found.', 404);
   const r = await getPgPool().query('DELETE FROM practice_exams WHERE id=$1', [id]);
   if (!r.rowCount) throw new LearningError('Practice exam not found.', 404);
+}
+
+/* ---------------- admin results ---------------- */
+export interface PracticeStudentRow {
+  student_id: string; full_name: string; phone: string | null;
+  status: 'not_started' | 'in_progress' | 'completed';
+  attempts: number; best_percent: number | null; last_percent: number | null; last_submitted_at: string | null;
+  passed: boolean | null; // best finished attempt reached the pass mark
+}
+/** Who could take this practice set (students of its courses) and what each of them has done. */
+export async function adminPracticeResults(practiceId: unknown) {
+  if (!isUuid(practiceId)) throw new LearningError('Practice exam not found.', 404);
+  const p = (await getPgPool().query('SELECT id,title,pass_percent,cardinality(question_ids) AS question_count FROM practice_exams WHERE id=$1', [practiceId])).rows[0];
+  if (!p) throw new LearningError('Practice exam not found.', 404);
+  const rows = (await getPgPool().query(`SELECT pr.id AS student_id, pr.full_name, pr.phone,
+      COUNT(a.id) FILTER (WHERE a.submitted_at IS NOT NULL)::int AS attempts,
+      BOOL_OR(a.submitted_at IS NULL AND a.id IS NOT NULL) AS in_progress,
+      MAX(a.score_percent)::float AS best_percent,
+      (ARRAY_AGG(a.score_percent::float ORDER BY a.submitted_at DESC) FILTER (WHERE a.submitted_at IS NOT NULL))[1] AS last_percent,
+      MAX(a.submitted_at) AS last_submitted_at,
+      BOOL_OR(a.passed) FILTER (WHERE a.submitted_at IS NOT NULL) AS passed
+    FROM profiles pr LEFT JOIN practice_attempts a ON a.student_id=pr.id AND a.practice_id=$1
+    WHERE pr.role='student' AND (a.id IS NOT NULL OR pr.course_id IN (SELECT course_id FROM practice_courses WHERE practice_id=$1))
+    GROUP BY pr.id, pr.full_name, pr.phone ORDER BY pr.full_name`, [practiceId])).rows;
+  const students: PracticeStudentRow[] = rows.map((r) => ({
+    student_id: r.student_id, full_name: r.full_name, phone: r.phone, attempts: r.attempts,
+    status: r.attempts ? 'completed' : r.in_progress ? 'in_progress' : 'not_started',
+    best_percent: r.best_percent, last_percent: r.last_percent, last_submitted_at: r.last_submitted_at, passed: r.attempts ? !!r.passed : null,
+  }));
+  const done = students.filter((s) => s.attempts > 0);
+  const summary: AssessmentSummary = {
+    eligible: students.length, appeared: done.length,
+    in_progress: students.filter((s) => s.status === 'in_progress').length, not_started: students.filter((s) => s.status === 'not_started').length,
+    passed: done.filter((s) => s.passed).length, failed: done.filter((s) => !s.passed).length,
+    average_percent: done.length ? Math.round(done.reduce((n, s) => n + (s.best_percent || 0), 0) / done.length * 100) / 100 : null,
+  };
+  return { practice: p as { id: string; title: string; pass_percent: number; question_count: number }, summary, students };
+}
+/** Every finished attempt of one student on a practice set, each with the saved questions, answers and marks. */
+export async function adminPracticeStudentAttempts(practiceId: unknown, studentId: unknown) {
+  if (!isUuid(practiceId) || !isUuid(studentId)) throw new LearningError('Result not found.', 404);
+  const p = (await getPgPool().query('SELECT title,pass_percent FROM practice_exams WHERE id=$1', [practiceId])).rows[0];
+  if (!p) throw new LearningError('Practice exam not found.', 404);
+  const student = (await getPgPool().query("SELECT full_name FROM profiles WHERE id=$1 AND role='student'", [studentId])).rows[0];
+  if (!student) throw new LearningError('Student not found.', 404);
+  const attempts = (await getPgPool().query('SELECT * FROM practice_attempts WHERE practice_id=$1 AND student_id=$2 AND submitted_at IS NOT NULL ORDER BY submitted_at DESC LIMIT 50', [practiceId, studentId])).rows;
+  return {
+    full_name: student.full_name as string, practice_title: p.title as string,
+    attempts: attempts.map((a) => ({ id: a.id as string, started_at: a.started_at as string, submitted_at: a.submitted_at as string, grade: gradeAttempt(a.questions, a.answers, p.pass_percent) })),
+  };
 }
 
 /* ---------------- student ---------------- */

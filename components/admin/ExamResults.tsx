@@ -4,18 +4,21 @@ import EditorDrawer from './EditorDrawer';
 import { api } from './api';
 import { useCopy } from '@/components/help/i18n';
 import { classTime } from '@/lib/class-calendar';
-import type { AdminExamResult, AdminAnswerReview } from '@/lib/exams';
+import AssessmentSummaryCards from './AssessmentSummaryCards';
+import type { AdminExamResult, AdminAnswerReview, AssessmentSummary, AssessmentStudentRef } from '@/lib/exams';
 
 /** Shared by the exam report and an individual student's admin record. */
 export default function ExamResults({ examId, studentId }: { examId?: string; studentId?: string }) {
   const t = useCopy();
   const [results, setResults] = useState<AdminExamResult[]>([]);
   const [review, setReview] = useState<AdminAnswerReview | null>(null);
+  const [summary, setSummary] = useState<AssessmentSummary | null>(null); const [notStarted, setNotStarted] = useState<AssessmentStudentRef[]>([]);
   const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false);
   const [error, setError] = useState(''); const [message, setMessage] = useState('');
   const load = useCallback(async () => {
     const endpoint = examId ? `/api/admin/exams/${examId}/results` : `/api/admin/students/${studentId}/exams`;
-    setResults((await api<{ results: AdminExamResult[] }>(endpoint)).results);
+    const r = await api<{ results: AdminExamResult[]; summary?: AssessmentSummary; not_started?: AssessmentStudentRef[] }>(endpoint);
+    setResults(r.results); setSummary(r.summary || null); setNotStarted(r.not_started || []);
   }, [examId, studentId]);
   useEffect(() => { void load().catch((e) => setError(e.message)).finally(() => setLoading(false)); }, [load]);
   async function run(fn: () => Promise<void>) {
@@ -34,6 +37,7 @@ export default function ExamResults({ examId, studentId }: { examId?: string; st
     <p>{t('Scores are private by default. Review the answer sheet, then publish a result only when you want the student to see their marks. Publishing does not release answer keys.', 'अंक शुरू में निजी रहते हैं। उत्तर-पत्र जाँचें, फिर चाहें तभी छात्र के लिए अंक प्रकाशित करें। प्रकाशित करने से सही उत्तर छात्रों को नहीं दिखते।')}</p>
     <p className="ui-muted">{t('Tab switches are advisory signals, not proof of cheating.', 'टैब बदलने की जानकारी केवल संकेत है, नकल का प्रमाण नहीं।')}</p>
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+    {summary && <AssessmentSummaryCards summary={summary} notStarted={notStarted} />}
     <div className="flex flex-wrap gap-2"><button className="ui-btn" disabled={busy} onClick={() => run(load)}>{t('Refresh results', 'परिणाम फिर लोड करें')}</button>{examId && <><button className="ui-btn ui-btn-primary" disabled={busy || !results.some((r) => r.submitted_at && !r.result_published_at)} onClick={() => publish(true)}>{t('Publish all submitted results', 'सभी जमा परिणाम प्रकाशित करें')}</button><button className="ui-btn" disabled={busy || !results.some((r) => r.result_published_at)} onClick={() => publish(false)}>{t('Make all results private', 'सभी परिणाम निजी करें')}</button></>}</div>
     {loading ? <p role="status">{t('Loading results…', 'परिणाम लोड हो रहे हैं…')}</p> : !results.length ? <p>{t('No attempts yet.', 'अभी कोई प्रयास नहीं।')}</p> : results.map((r) => <article key={r.id} className="border-t pt-3 space-y-2">
       <h3 className="font-semibold">{r.full_name} · {r.exam_title}</h3><p className="ui-muted">{r.module_title}</p>
