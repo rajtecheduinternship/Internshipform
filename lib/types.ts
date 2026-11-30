@@ -7,10 +7,19 @@ export interface InternshipFormData {
   dateOfBirth: string;
   address: string;
 
-  // Academic Information (only college + roll number are collected)
+  // Academic Information
   collegeName: string;
   otherCollegeName?: string;
   universityRollNumber: string;
+  universityRegistrationNumber?: string; // optional
+  honoursSubject: string;
+  otherHonoursSubject?: string;
+  currentSemester: string;
+  classRollNo?: string; // optional
+
+  // Files (base64 encoded) - both optional
+  photo?: string;
+  signature?: string;
 
   // Course (id of an admin-defined course)
   courseId: string;
