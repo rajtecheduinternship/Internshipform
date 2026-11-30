@@ -9,6 +9,8 @@ import {
   isValidEmail,
   validateDropdowns,
   isValidDateOfBirth,
+  isValidPhoto,
+  isValidSignature,
   verifyTurnstileToken,
   isSuspiciousIP,
   recordSuspiciousActivity,
@@ -19,6 +21,7 @@ import {
 import { verifyFormToken } from '@/lib/form-token';
 import { findDuplicates } from '@/lib/duplicates';
 import QRCode from 'qrcode';
+import { uploadImagesToStorage } from '@/lib/storage';
 
 // Configuration: Use database for rate limiting in production
 const USE_DB_RATE_LIMITING = process.env.USE_DB_RATE_LIMITING === 'true';
@@ -138,12 +141,18 @@ function validateFormData(data: InternshipFormData): { valid: boolean; error?: s
     { field: 'courseId', label: 'Course', maxLength: 40 },
     { field: 'collegeName', label: 'College Name', maxLength: 200 },
     { field: 'universityRollNumber', label: 'University / College Roll Number', maxLength: 50 },
+    { field: 'honoursSubject', label: 'Honours Subject', maxLength: 100 },
+    { field: 'currentSemester', label: 'Current Semester', maxLength: 30 },
     { field: 'contactNumber', label: 'Contact Number', maxLength: 15 },
     { field: 'emailAddress', label: 'Email Address', maxLength: 254 },
   ];
 
   if (data.collegeName === 'Other') {
     requiredFields.push({ field: 'otherCollegeName', label: 'College Name (Other)', maxLength: 200 });
+  }
+
+  if (data.honoursSubject === 'Other') {
+    requiredFields.push({ field: 'otherHonoursSubject', label: 'Honours Subject (Other)', maxLength: 100 });
   }
 
   for (const { field, label, maxLength } of requiredFields) {
@@ -161,6 +170,8 @@ function validateFormData(data: InternshipFormData): { valid: boolean; error?: s
   const dropdownValidation = validateDropdowns({
     gender: data.gender,
     collegeName: data.collegeName,
+    honoursSubject: data.honoursSubject,
+    currentSemester: data.currentSemester,
   });
   if (!dropdownValidation.valid) {
     return { valid: false, error: `Invalid ${dropdownValidation.field} selection` };
@@ -186,13 +197,21 @@ function validateFormData(data: InternshipFormData): { valid: boolean; error?: s
     return { valid: false, error: 'Invalid date of birth. Age must be between 16 and 60 years.' };
   }
 
+  // Optional text fields: only check length when given
+  if ((data.classRollNo || '').length > 50) return { valid: false, error: 'Class Roll No is too long' };
+  if ((data.universityRegistrationNumber || '').length > 50) return { valid: false, error: 'University Registration Number is too long' };
+
+  // Optional uploads: size limits
+  if (!isValidPhoto(data.photo)) return { valid: false, error: 'Photo is too large (max 250 KB)' };
+  if (!isValidSignature(data.signature)) return { valid: false, error: 'Signature is too large (max 150 KB)' };
+
   // Declaration check
   if (!data.declarationAccepted) {
     return { valid: false, error: 'Please accept the declaration' };
   }
 
   // Check for spam content in text fields
-  const textFields = [data.studentName, data.fatherName, data.motherName, data.address, data.universityRollNumber];
+  const textFields = [data.studentName, data.fatherName, data.motherName, data.address, data.universityRollNumber, data.classRollNo || '', data.universityRegistrationNumber || '', data.otherHonoursSubject || ''];
   for (const text of textFields) {
     if (containsSpam(text)) {
       return { valid: false, error: 'Invalid content detected in form fields' };
@@ -373,6 +392,14 @@ export async function POST(request: NextRequest) {
       : data.collegeName;
     const rollNumber = cleanText(data.universityRollNumber, 50);
 
+    let photoUrl: string | undefined;
+    let signatureUrl: string | undefined;
+    if (data.photo || data.signature) {
+      const uploaded = await uploadImagesToStorage(data.photo || undefined, data.signature || undefined, rollNumber);
+      photoUrl = uploaded.photoUrl;
+      signatureUrl = uploaded.signatureUrl;
+    }
+
     const { error: insertError, id: formId } = await db.insertApplication({
       student_name: cleanText(data.studentName, 100),
       father_name: cleanText(data.fatherName, 100),
@@ -385,6 +412,12 @@ export async function POST(request: NextRequest) {
       college_name: collegeName,
       university_name: 'Patliputra University',
       university_roll_number: rollNumber,
+      honours_subject: data.honoursSubject === 'Other' && data.otherHonoursSubject ? cleanText(data.otherHonoursSubject, 100) : data.honoursSubject,
+      current_semester: data.currentSemester,
+      class_roll_no: data.classRollNo ? cleanText(data.classRollNo, 50) : undefined,
+      university_registration_number: data.universityRegistrationNumber ? cleanText(data.universityRegistrationNumber, 50) : undefined,
+      photo: photoUrl,
+      signature: signatureUrl,
       contact_number: data.contactNumber,
       whatsapp_number: data.whatsappNumber || undefined,
       email_address: data.emailAddress.toLowerCase().trim(),

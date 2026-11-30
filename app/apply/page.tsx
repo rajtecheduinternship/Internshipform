@@ -18,6 +18,8 @@ import {
   InternshipFormData,
   GENDER_OPTIONS,
   COLLEGES,
+  HONOURS_SUBJECTS,
+  SEMESTERS,
 } from '@/lib/types';
 
 const initialFormData: InternshipFormData = {
@@ -31,6 +33,13 @@ const initialFormData: InternshipFormData = {
   collegeName: '',
   otherCollegeName: '',
   universityRollNumber: '',
+  universityRegistrationNumber: '',
+  honoursSubject: '',
+  otherHonoursSubject: '',
+  currentSemester: '',
+  classRollNo: '',
+  photo: '',
+  signature: '',
   contactNumber: '',
   whatsappNumber: '',
   emailAddress: '',
@@ -98,6 +107,34 @@ export default function InternshipForm() {
     fetchFormToken();
   }, []);
 
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [signaturePreview, setSignaturePreview] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const signatureInputRef = useRef<HTMLInputElement>(null);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, type: 'photo' | 'signature') => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const limitKb = type === 'photo' ? 250 : 150;
+    if (!['image/jpeg', 'image/png', 'image/jpg'].includes(file.type)) {
+      setSubmitStatus({ type: 'error', message: t('Please upload only a JPG or PNG image.', 'केवल JPG या PNG फ़ोटो डालें।') });
+      e.target.value = '';
+      return;
+    }
+    if (file.size > limitKb * 1024) {
+      setSubmitStatus({ type: 'error', message: t(`The ${type} must be smaller than ${limitKb} KB.`, `फ़ाइल ${limitKb} KB से छोटी होनी चाहिए।`) });
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const base64 = reader.result as string;
+      if (type === 'photo') setPhotoPreview(base64); else setSignaturePreview(base64);
+      setFormData(prev => ({ ...prev, [type]: base64 }));
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const { name, value, type } = e.target;
     const checked = (e.target as HTMLInputElement).checked;
@@ -119,6 +156,9 @@ export default function InternshipForm() {
     if (!formData.collegeName) return t('Please select College Name', 'कॉलेज चुनें।');
     if (formData.collegeName === 'Other' && !formData.otherCollegeName?.trim()) return t('Please enter College Name', 'कॉलेज का नाम लिखें।');
     if (!formData.universityRollNumber.trim()) return t('University / College Roll Number is required', 'विश्वविद्यालय / कॉलेज का रोल नंबर लिखें।');
+    if (!formData.honoursSubject) return t('Please select Honours Subject', 'ऑनर्स विषय चुनें।');
+    if (formData.honoursSubject === 'Other' && !formData.otherHonoursSubject?.trim()) return t('Please enter Honours Subject', 'ऑनर्स विषय लिखें।');
+    if (!formData.currentSemester) return t('Please select Current Semester', 'सेमेस्टर चुनें।');
     if (!formData.contactNumber.trim()) return t('Contact Number is required', 'मोबाइल नंबर लिखें।');
     if (!/^\d{10}$/.test(formData.contactNumber)) return t('Contact Number must be 10 digits', 'मोबाइल नंबर 10 अंकों का होना चाहिए।');
     if (!formData.emailAddress.trim()) return t('Email Address is required', 'ईमेल पता लिखें।');
@@ -199,6 +239,10 @@ export default function InternshipForm() {
 
   const handleReset = async () => {
     setFormData(initialFormData);
+    setPhotoPreview(null);
+    setSignaturePreview(null);
+    if (photoInputRef.current) photoInputRef.current.value = '';
+    if (signatureInputRef.current) signatureInputRef.current.value = '';
 
     // Reset Turnstile widget
     if (typeof window !== 'undefined' && (window as unknown as { resetTurnstile?: () => void }).resetTurnstile) {
@@ -299,6 +343,10 @@ export default function InternshipForm() {
       addSectionHeader('Academic Information');
       addField('College Name', submittedData.collegeName === 'Other' ? submittedData.otherCollegeName || '' : submittedData.collegeName);
       addField('Roll Number', submittedData.universityRollNumber);
+      addField('Honours Subject', submittedData.honoursSubject === 'Other' ? submittedData.otherHonoursSubject || '' : submittedData.honoursSubject);
+      addField('Current Semester', submittedData.currentSemester);
+      if (submittedData.classRollNo) addField('Class Roll No', submittedData.classRollNo);
+      if (submittedData.universityRegistrationNumber) addField('University Reg. No', submittedData.universityRegistrationNumber);
       yPos += 5;
 
       // Course
@@ -350,10 +398,10 @@ export default function InternshipForm() {
   }, [submitStatus]);
   useEffect(() => { if (showSuccessScreen) window.scrollTo(0, 0); }, [showSuccessScreen]);
 
-  const textField = (name: 'studentName' | 'fatherName' | 'motherName' | 'dateOfBirth' | 'otherCollegeName' | 'universityRollNumber' | 'contactNumber' | 'whatsappNumber' | 'emailAddress', label: string, type = 'text', required = true, hint?: string) => (
+  const textField = (name: 'studentName' | 'fatherName' | 'motherName' | 'dateOfBirth' | 'otherCollegeName' | 'universityRollNumber' | 'universityRegistrationNumber' | 'classRollNo' | 'otherHonoursSubject' | 'contactNumber' | 'whatsappNumber' | 'emailAddress', label: string, type = 'text', required = true, hint?: string) => (
     <div key={name}><label className="ui-label" htmlFor={`apply-${name}`}>{label}{required ? ' *' : ` (${t('optional', 'ज़रूरी नहीं')})`}</label><input id={`apply-${name}`} name={name} type={type} required={required} className="ui-field" value={formData[name] || ''} onChange={handleInputChange} inputMode={type === 'tel' ? 'numeric' : undefined} pattern={type === 'tel' ? '[0-9]{10}' : undefined} maxLength={type === 'tel' ? 10 : undefined} autoComplete={name === 'studentName' ? 'name' : name === 'contactNumber' ? 'tel-national' : name === 'emailAddress' ? 'email' : undefined} aria-describedby={hint ? `hint-${name}` : undefined} />{hint && <p id={`hint-${name}`} className="ui-muted mt-2">{hint}</p>}</div>
   );
-  const requiredFields = [formData.studentName, formData.fatherName, formData.motherName, formData.gender, formData.dateOfBirth, formData.address, formData.courseId, formData.collegeName === 'Other' ? formData.otherCollegeName : formData.collegeName, formData.universityRollNumber, formData.contactNumber, formData.emailAddress];
+  const requiredFields = [formData.studentName, formData.fatherName, formData.motherName, formData.gender, formData.dateOfBirth, formData.address, formData.courseId, formData.collegeName === 'Other' ? formData.otherCollegeName : formData.collegeName, formData.universityRollNumber, formData.honoursSubject === 'Other' ? formData.otherHonoursSubject : formData.honoursSubject, formData.currentSemester, formData.contactNumber, formData.emailAddress];
   const filled = requiredFields.filter((value) => value?.trim()).length + (formData.declarationAccepted ? 1 : 0);
   const total = requiredFields.length + 1;
 
@@ -363,7 +411,10 @@ export default function InternshipForm() {
       [t('Mother’s name', 'माता का नाम'), submittedData.motherName], [t('Gender', 'लिंग'), submittedData.gender === 'Male' ? t('Male', 'पुरुष') : submittedData.gender === 'Female' ? t('Female', 'महिला') : t('Other', 'अन्य')],
       [t('Date of birth', 'जन्मतिथि'), submittedData.dateOfBirth], [t('Address', 'पता'), submittedData.address],
       [t('College', 'कॉलेज'), submittedData.collegeName === 'Other' ? submittedData.otherCollegeName : submittedData.collegeName],
-      [t('Roll number', 'रोल नंबर'), submittedData.universityRollNumber], [t('Course', 'कोर्स'), submittedData.courseTitle],
+      [t('Roll number', 'रोल नंबर'), submittedData.universityRollNumber],
+      [t('Honours subject', 'ऑनर्स विषय'), submittedData.honoursSubject === 'Other' ? submittedData.otherHonoursSubject : submittedData.honoursSubject], [t('Semester', 'सेमेस्टर'), submittedData.currentSemester],
+      ...(submittedData.classRollNo ? [[t('Class roll no', 'कक्षा रोल नंबर'), submittedData.classRollNo]] : []),
+      ...(submittedData.universityRegistrationNumber ? [[t('University registration no', 'विश्वविद्यालय पंजीकरण संख्या'), submittedData.universityRegistrationNumber]] : []), [t('Course', 'कोर्स'), submittedData.courseTitle],
       [t('Mobile number', 'मोबाइल नंबर'), submittedData.contactNumber], [t('WhatsApp number', 'व्हाट्सऐप नंबर'), submittedData.whatsappNumber || submittedData.contactNumber],
       [t('Email', 'ईमेल'), submittedData.emailAddress],
     ];
@@ -390,8 +441,9 @@ export default function InternshipForm() {
         </div>}
         {submitStatus?.type === 'error' && <div ref={errorRef} role="alert" tabIndex={-1} className="rounded-xl p-4 text-sm" style={{ background: 'var(--bad-soft)', color: 'var(--bad)' }}>{submitStatus.message}</div>}
         <section className="ui-card overflow-hidden scroll-mt-28" id="personal-details"><div className="ui-card-head"><div className="flex gap-3 items-center"><span className="module-number">01</span><div><h2 className="ui-h2">{t('About you', 'आपकी जानकारी')}</h2><p className="ui-muted">{t('Tell us who you are.', 'अपनी जानकारी भरें।')}</p></div></div><Icon name="user" /></div><div className="ui-card-pad space-y-5"><div className="grid sm:grid-cols-2 gap-5">{textField('studentName', t('Full name', 'पूरा नाम'))}{textField('fatherName', t('Father’s name', 'पिता का नाम'))}{textField('motherName', t('Mother’s name', 'माता का नाम'))}<div><label htmlFor="apply-gender" className="ui-label">{t('Gender', 'लिंग')} *</label><select id="apply-gender" name="gender" value={formData.gender} onChange={handleInputChange} required className="ui-field"><option value="">{t('Choose one', 'एक चुनें')}</option>{GENDER_OPTIONS.map((value) => <option key={value} value={value}>{value === 'Male' ? t('Male', 'पुरुष') : value === 'Female' ? t('Female', 'महिला') : t('Other', 'अन्य')}</option>)}</select></div>{textField('dateOfBirth', t('Date of birth', 'जन्मतिथि'), 'date')}</div><div><label htmlFor="apply-address" className="ui-label">{t('Full address', 'पूरा पता')} *</label><textarea id="apply-address" rows={3} required className="ui-field" name="address" autoComplete="street-address" value={formData.address} onChange={handleInputChange} /></div></div></section>
-        <section className="ui-card overflow-hidden scroll-mt-28" id="academic-details"><div className="ui-card-head"><div className="flex gap-3 items-center"><span className="module-number">02</span><div><h2 className="ui-h2">{t('Your college & course', 'आपका कॉलेज और कोर्स')}</h2><p className="ui-muted">{t('Use the details in your college records.', 'कॉलेज के रिकॉर्ड वाली जानकारी दें।')}</p></div></div><Icon name="book" /></div><div className="ui-card-pad space-y-5"><div><label htmlFor="apply-college" className="ui-label">{t('College name', 'कॉलेज का नाम')} *</label><select id="apply-college" name="collegeName" value={formData.collegeName} onChange={handleInputChange} required className="ui-field"><option value="">{t('Choose your college', 'अपना कॉलेज चुनें')}</option>{COLLEGES.map((college) => <option key={college} value={college}>{college === 'Other' ? t('Other college', 'अन्य कॉलेज') : college}</option>)}</select></div>{formData.collegeName === 'Other' && textField('otherCollegeName', t('Write your college name', 'अपने कॉलेज का नाम लिखें'))}{textField('universityRollNumber', t('University / college roll number', 'विश्वविद्यालय / कॉलेज रोल नंबर'), 'text', true, t('This will be your first password. Copy it exactly from your college records.', 'यही आपका पहला पासवर्ड होगा। इसे कॉलेज के रिकॉर्ड से सही-सही लिखें।'))}<div><label htmlFor="apply-course" className="ui-label">{t('Internship course', 'इंटर्नशिप का कोर्स')} *</label><select disabled={coursesLoading || coursesError} aria-busy={coursesLoading} id="apply-course" name="courseId" value={formData.courseId} onChange={handleInputChange} required className="ui-field"><option value="">{t('Choose your course', 'अपना कोर्स चुनें')}</option>{courseOptions.map((course) => <option key={course.id} value={course.id}>{course.title}</option>)}</select>{coursesLoading && <LoadingState compact label={t('Loading available courses', 'उपलब्ध कोर्स लोड हो रहे हैं')} />}{coursesError && <p role="alert" className="ui-muted mt-2">{t('Courses could not load. Please reload the page or contact our team.', 'कोर्स नहीं खुल पाए। पेज फिर खोलें या हमारी टीम से संपर्क करें।')} <Link href="/enquiry" className="ui-link">{t('Get help', 'मदद लें')}</Link></p>}{!coursesLoading && !coursesError && !courseOptions.length && <p className="ui-muted mt-2">{t('No courses are available right now.', 'अभी कोई कोर्स नहीं दिख रहा है।')} <Link href="/enquiry" className="ui-link">{t('Ask our team for help', 'हमारी टीम से मदद लें')}</Link></p>}</div></div></section>
+        <section className="ui-card overflow-hidden scroll-mt-28" id="academic-details"><div className="ui-card-head"><div className="flex gap-3 items-center"><span className="module-number">02</span><div><h2 className="ui-h2">{t('Your college & course', 'आपका कॉलेज और कोर्स')}</h2><p className="ui-muted">{t('Use the details in your college records.', 'कॉलेज के रिकॉर्ड वाली जानकारी दें।')}</p></div></div><Icon name="book" /></div><div className="ui-card-pad space-y-5"><div><label htmlFor="apply-college" className="ui-label">{t('College name', 'कॉलेज का नाम')} *</label><select id="apply-college" name="collegeName" value={formData.collegeName} onChange={handleInputChange} required className="ui-field"><option value="">{t('Choose your college', 'अपना कॉलेज चुनें')}</option>{COLLEGES.map((college) => <option key={college} value={college}>{college === 'Other' ? t('Other college', 'अन्य कॉलेज') : college}</option>)}</select></div>{formData.collegeName === 'Other' && textField('otherCollegeName', t('Write your college name', 'अपने कॉलेज का नाम लिखें'))}{textField('universityRollNumber', t('University / college roll number', 'विश्वविद्यालय / कॉलेज रोल नंबर'), 'text', true, t('This will be your first password. Copy it exactly from your college records.', 'यही आपका पहला पासवर्ड होगा। इसे कॉलेज के रिकॉर्ड से सही-सही लिखें।'))}<div><label htmlFor="apply-honours" className="ui-label">{t('Honours subject', 'ऑनर्स विषय')} *</label><select id="apply-honours" name="honoursSubject" value={formData.honoursSubject} onChange={handleInputChange} required className="ui-field"><option value="">{t('Choose your subject', 'अपना विषय चुनें')}</option>{HONOURS_SUBJECTS.map((subject) => <option key={subject} value={subject}>{subject}</option>)}</select></div>{formData.honoursSubject === 'Other' && textField('otherHonoursSubject', t('Write your honours subject', 'अपना ऑनर्स विषय लिखें'))}<div><label htmlFor="apply-semester" className="ui-label">{t('Current semester', 'वर्तमान सेमेस्टर')} *</label><select id="apply-semester" name="currentSemester" value={formData.currentSemester} onChange={handleInputChange} required className="ui-field"><option value="">{t('Choose your semester', 'अपना सेमेस्टर चुनें')}</option>{SEMESTERS.map((sem) => <option key={sem} value={sem}>{sem}</option>)}</select></div><div className="grid sm:grid-cols-2 gap-5">{textField('classRollNo', t('Class roll number', 'कक्षा रोल नंबर'), 'text', false)}{textField('universityRegistrationNumber', t('University registration number', 'विश्वविद्यालय पंजीकरण संख्या'), 'text', false)}</div><div><label htmlFor="apply-course" className="ui-label">{t('Internship course', 'इंटर्नशिप का कोर्स')} *</label><select disabled={coursesLoading || coursesError} aria-busy={coursesLoading} id="apply-course" name="courseId" value={formData.courseId} onChange={handleInputChange} required className="ui-field"><option value="">{t('Choose your course', 'अपना कोर्स चुनें')}</option>{courseOptions.map((course) => <option key={course.id} value={course.id}>{course.title}</option>)}</select>{coursesLoading && <LoadingState compact label={t('Loading available courses', 'उपलब्ध कोर्स लोड हो रहे हैं')} />}{coursesError && <p role="alert" className="ui-muted mt-2">{t('Courses could not load. Please reload the page or contact our team.', 'कोर्स नहीं खुल पाए। पेज फिर खोलें या हमारी टीम से संपर्क करें।')} <Link href="/enquiry" className="ui-link">{t('Get help', 'मदद लें')}</Link></p>}{!coursesLoading && !coursesError && !courseOptions.length && <p className="ui-muted mt-2">{t('No courses are available right now.', 'अभी कोई कोर्स नहीं दिख रहा है।')} <Link href="/enquiry" className="ui-link">{t('Ask our team for help', 'हमारी टीम से मदद लें')}</Link></p>}</div></div></section>
         <section className="ui-card overflow-hidden scroll-mt-28" id="contact-details"><div className="ui-card-head"><div className="flex gap-3 items-center"><span className="module-number">03</span><div><h2 className="ui-h2">{t('How to reach you', 'आपसे संपर्क कैसे करें')}</h2><p className="ui-muted">{t('Use a phone number you can access.', 'ऐसा नंबर दें जो आप इस्तेमाल करते हैं।')}</p></div></div><Icon name="message" /></div><div className="ui-card-pad grid sm:grid-cols-2 gap-5">{textField('contactNumber', t('Mobile number', 'मोबाइल नंबर'), 'tel', true, t('Your 10-digit number will be your sign-in ID.', 'आपका 10 अंकों का नंबर ही लॉगिन ID होगा।'))}{textField('whatsappNumber', t('WhatsApp number', 'व्हाट्सऐप नंबर'), 'tel', false, t('Leave blank if it is the same as your mobile number.', 'मोबाइल नंबर वाला ही हो तो खाली छोड़ें।'))}{textField('emailAddress', t('Email address', 'ईमेल पता'), 'email')}</div></section>
+        <section className="ui-card overflow-hidden scroll-mt-28" id="upload-details"><div className="ui-card-head"><div><h2 className="ui-h2">{t('Photo & signature', 'फ़ोटो और हस्ताक्षर')}</h2><p className="ui-muted">{t('Optional. JPG or PNG only.', 'ज़रूरी नहीं। केवल JPG या PNG।')}</p></div><Icon name="user" /></div><div className="ui-card-pad grid sm:grid-cols-2 gap-5"><div><label htmlFor="apply-photo" className="ui-label">{t('Passport-size photo', 'पासपोर्ट साइज़ फ़ोटो')} ({t('optional', 'ज़रूरी नहीं')})</label><input id="apply-photo" ref={photoInputRef} type="file" accept="image/jpeg,image/png" onChange={(e) => handleFileChange(e, 'photo')} className="ui-field" /><p className="ui-muted mt-2">{t('Up to 250 KB.', '250 KB तक।')}</p>{photoPreview && <img src={photoPreview} alt={t('Photo preview', 'फ़ोटो की झलक')} className="mt-3 w-24 h-28 object-cover rounded border" />}</div><div><label htmlFor="apply-signature" className="ui-label">{t('Signature', 'हस्ताक्षर')} ({t('optional', 'ज़रूरी नहीं')})</label><input id="apply-signature" ref={signatureInputRef} type="file" accept="image/jpeg,image/png" onChange={(e) => handleFileChange(e, 'signature')} className="ui-field" /><p className="ui-muted mt-2">{t('Up to 150 KB.', '150 KB तक।')}</p>{signaturePreview && <img src={signaturePreview} alt={t('Signature preview', 'हस्ताक्षर की झलक')} className="mt-3 h-16 object-contain rounded border bg-white" />}</div></div></section>
         <section className="ui-card overflow-hidden scroll-mt-28" id="review-details"><div className="ui-card-head"><div className="flex gap-3 items-center"><span className="module-number">04</span><div><h2 className="ui-h2">{t('Check & submit', 'जाँचें और जमा करें')}</h2><p className="ui-muted">{t('Take a moment to check your details.', 'अपनी जानकारी एक बार ध्यान से जाँच लें।')}</p></div></div><Icon name="check" /></div><div className="ui-card-pad space-y-5"><div className="auth-hint"><Icon name="help" size={18} /><p>{t('I declare that the information above is true to the best of my knowledge. I understand that false information may lead to cancellation of my application.', 'मैं घोषणा करता/करती हूँ कि दी गई जानकारी मेरी जानकारी के अनुसार सही है। गलत जानकारी देने पर मेरा आवेदन रद्द किया जा सकता है।')}</p></div><label className="flex items-start gap-3 text-sm cursor-pointer"><input type="checkbox" name="declarationAccepted" required checked={formData.declarationAccepted} onChange={handleInputChange} className="custom-checkbox shrink-0 mt-1" /><span>{t('I have checked my details and accept this declaration.', 'मैंने अपनी जानकारी जाँच ली है और यह घोषणा स्वीकार करता/करती हूँ।')} *</span></label><div id="cf-turnstile-container" className="flex justify-center" />
 {turnstileSiteKey && <><Script
             src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onloadTurnstileCallback"

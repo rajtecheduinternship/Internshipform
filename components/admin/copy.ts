@@ -96,7 +96,7 @@ const hindi: Record<string, string> = {
   'DOB:': 'जन्मतिथि:', 'Address:': 'पता:', 'Academic Information': 'पढ़ाई की जानकारी', 'Topic:': 'विषय:', 'College:': 'कॉलेज:',
   'Honours:': 'ऑनर्स:', 'Semester:': 'सेमेस्टर:', 'Class Roll:': 'कक्षा रोल नंबर:', 'University:': 'विश्वविद्यालय:',
   'Uni Roll No:': 'विश्वविद्यालय रोल नंबर:', 'Contact Information': 'संपर्क की जानकारी', 'Phone:': 'मोबाइल:',
-  'WhatsApp:': 'व्हाट्सऐप:', 'Same as phone': 'मोबाइल नंबर वाला', 'Email:': 'ईमेल:', 'Submitted on': 'जमा करने की तारीख',
+  'WhatsApp:': 'व्हाट्सऐप:', 'Same as phone': 'मोबाइल नंबर वाला', 'Not provided': 'दी नहीं गई', 'Email:': 'ईमेल:', 'Submitted on': 'जमा करने की तारीख',
   'Duration (minutes)': 'समय (मिनट में)', 'Watch % to complete': 'पूरा करने के लिए कितना देखना है (%)',
   'Questions': 'सवाल', 'Module library': 'पाठ-संग्रह', 'Saving…': 'सेव हो रहा है…', 'Creating…': 'बन रहा है…', 'Adding…': 'जुड़ रहा है…',
   'Create': 'बनाएँ', 'Cancel': 'रद्द करें', 'Name': 'नाम', 'Duration (seconds)': 'समय (सेकंड)', 'Required watch %': 'देखना ज़रूरी (%)',

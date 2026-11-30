@@ -1530,12 +1530,12 @@ function AdminWorkspace() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-4 text-sm">
                     <div><span className="text-gray-500">{t("Topic:")}</span> <span className="font-medium">{selectedSubmission.internship_topic}</span></div>
                     <div><span className="text-gray-500">{t("College:")}</span> <span className="font-medium">{selectedSubmission.college_name}</span></div>
-                    <div><span className="text-gray-500">{t("Honours:")}</span> <span className="font-medium">{selectedSubmission.honours_subject}</span></div>
-                    <div><span className="text-gray-500">{t("Semester:")}</span> <span className="font-medium">{selectedSubmission.current_semester}</span></div>
-                    <div><span className="text-gray-500">{t("Class Roll:")}</span> <span className="font-medium">{selectedSubmission.class_roll_no}</span></div>
-                    <div><span className="text-gray-500">{t("University:")}</span> <span className="font-medium">{selectedSubmission.university_name}</span></div>
+                    <div><span className="text-gray-500">{t("Honours:")}</span> {selectedSubmission.honours_subject ? <span className="font-medium">{selectedSubmission.honours_subject}</span> : <span className="text-gray-400 italic">{t("Not provided")}</span>}</div>
+                    <div><span className="text-gray-500">{t("Semester:")}</span> {selectedSubmission.current_semester ? <span className="font-medium">{selectedSubmission.current_semester}</span> : <span className="text-gray-400 italic">{t("Not provided")}</span>}</div>
+                    <div><span className="text-gray-500">{t("Class Roll:")}</span> {selectedSubmission.class_roll_no ? <span className="font-medium">{selectedSubmission.class_roll_no}</span> : <span className="text-gray-400 italic">{t("Not provided")}</span>}</div>
+                    <div><span className="text-gray-500">{t("University:")}</span> {selectedSubmission.university_name ? <span className="font-medium">{selectedSubmission.university_name}</span> : <span className="text-gray-400 italic">{t("Not provided")}</span>}</div>
                     <div><span className="text-gray-500">{t("Uni Roll No:")}</span> <span className="font-medium">{selectedSubmission.university_roll_number}</span></div>
-                    <div><span className="text-gray-500">{t("Uni Reg No:")}</span> <span className="font-medium">{selectedSubmission.university_registration_number}</span></div>
+                    <div><span className="text-gray-500">{t("Uni Reg No:")}</span> {selectedSubmission.university_registration_number ? <span className="font-medium">{selectedSubmission.university_registration_number}</span> : <span className="text-gray-400 italic">{t("Not provided")}</span>}</div>
                   </div>
                 </div>
 

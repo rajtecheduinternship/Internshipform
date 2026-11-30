@@ -1,6 +1,6 @@
 // Security utilities for form protection
 
-import { GENDER_OPTIONS, COLLEGES } from './types';
+import { GENDER_OPTIONS, COLLEGES, HONOURS_SUBJECTS, SEMESTERS } from './types';
 
 // ==================== INPUT SANITIZATION ====================
 
@@ -109,12 +109,20 @@ export function isValidOption(value: string, allowedOptions: readonly string[]):
 export function validateDropdowns(data: {
     gender?: string;
     collegeName?: string;
+    honoursSubject?: string;
+    currentSemester?: string;
 }): { valid: boolean; field?: string } {
     if (data.gender && !isValidOption(data.gender, GENDER_OPTIONS)) {
         return { valid: false, field: 'gender' };
     }
     if (data.collegeName && !isValidOption(data.collegeName, COLLEGES)) {
         return { valid: false, field: 'collegeName' };
+    }
+    if (data.honoursSubject && !isValidOption(data.honoursSubject, HONOURS_SUBJECTS)) {
+        return { valid: false, field: 'honoursSubject' };
+    }
+    if (data.currentSemester && !isValidOption(data.currentSemester, SEMESTERS)) {
+        return { valid: false, field: 'currentSemester' };
     }
     return { valid: true };
 }
@@ -289,7 +297,7 @@ export function cleanupSuspiciousActivity(): void {
  * Check if request body size is within limits
  * Max: 500KB (250KB photo + 150KB signature + ~100KB for other fields)
  */
-export const MAX_REQUEST_SIZE = 500 * 1024; // 500KB
+export const MAX_REQUEST_SIZE = 700 * 1024; // 700KB (room for base64 photo 250KB + signature 150KB)
 
 export function isRequestSizeValid(contentLength: string | null): boolean {
     if (!contentLength) return true; // Let other validation handle it
