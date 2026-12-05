@@ -63,11 +63,14 @@ function pass(label) { passed++; console.log('PASS', label); }
   await pool.query(migration);
   assert.equal((await pool.query('SELECT approval_status FROM internship_applications WHERE id=$1', [legacy])).rows[0].approval_status, 'approved');
   pass('migration preserves existing linked accounts');
+  for (const file of ['008_course_duration_hours.sql','012_live_classes.sql','015_class_attendance.sql','016_syllabus_and_attendance_reports.sql','020_permanent_student_ids.sql']) {
+    await pool.query(fs.readFileSync(path.join(root,'migrations',file),'utf8').replace(/\bpublic\b/g,schema));
+  }
   class TestPool extends pg.Pool { constructor(options) { super({ ...options, options: '-c search_path=' + schema }); managed.push(this); } }
   const dbModule = load('lib/db.ts', { pg: { Pool: TestPool } });
   const auth = load('lib/auth.ts', { '@/lib/db': dbModule });
   const login = load('app/api/portal/login/route.ts', { '@/lib/db': dbModule, '@/lib/auth': auth });
-  const reviewRoute = load('app/api/admin/submissions/[id]/review/route.ts', { '@/lib/db': dbModule, '@/lib/auth': auth, '@/lib/lms': { isUuid: (id) => /^[0-9a-f-]{36}$/i.test(id) }, '@/lib/security': { cleanText: (s, max) => s.trim().slice(0, max) } });
+  const reviewRoute = load('app/api/admin/submissions/[id]/review/route.ts', { '@/lib/db': dbModule, '@/lib/auth': auth, '@/lib/lms': { isUuid: (id) => /^[0-9a-f-]{36}$/i.test(id) }, '@/lib/student-registration': load('lib/student-registration.ts'), '@/lib/security': { cleanText: (s, max) => s.trim().slice(0, max) } });
   const { db } = dbModule;
   const app = { student_name: 'Synthetic Applicant', father_name: 'Test', mother_name: 'Test', gender: 'Female', date_of_birth: '2000-01-01', address: 'Test', college_name: 'Test', university_roll_number: 'TEST-ROLL', contact_number: '0000000000', email_address: 'approval@example.test', course_id: course, approval_status: 'approved' };
   const inserted = await db.insertApplication(app);

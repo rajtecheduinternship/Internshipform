@@ -25,6 +25,9 @@ async function setup({ legacyProgress = false } = {}) {
   try {
     const base = fs.readFileSync(path.join(root, 'schema.sql'), 'utf8').split('-- ==================== APPLICATION APPROVAL (007)')[0];
     await pool.query(legacyProgress ? base.replace('UNIQUE(student_id, video_id)', 'UNIQUE(student_email, video_id)') : base);
+    // These focused LMS fixtures deliberately predate admission. Keep the nullable
+    // directory field; migration/allocation behavior is exercised by test-student-registration.
+    await pool.query('ALTER TABLE internship_applications ADD COLUMN IF NOT EXISTS student_registration_id TEXT');
     await pool.query(fs.readFileSync(path.join(root, 'migrations/010_module_published.sql'), 'utf8'));
     if (!legacyProgress) await pool.query(fs.readFileSync(path.join(root, 'migrations/011_progress_identity.sql'), 'utf8'));
     const tracking = load('lib/tracking.ts');

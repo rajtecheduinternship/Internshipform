@@ -35,11 +35,13 @@ function getSupabaseClient() {
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
-export interface ApplicationReview { application_id: string; approval_status: ApprovalStatus; profile_id: string | null; changed: boolean }
+export interface ApplicationReview { application_id: string; approval_status: ApprovalStatus; profile_id: string | null; changed: boolean; student_registration_id?: string | null }
 
 // Database interface for internship applications
 export interface ApplicationRecord {
   id?: string;
+  student_registration_id?: string | null;
+  reference_code?: string;
   approval_status?: ApprovalStatus;
   reviewed_at?: string | null;
   review_note?: string | null;
@@ -291,13 +293,13 @@ export const db = {
     return { ...account, approval_status: state?.approval_status ?? null };
   },
 
-  async reviewApplication(id: string, decision: 'approved' | 'rejected', note: string, passwordHash: string): Promise<ApplicationReview> {
+  async reviewApplication(id: string, decision: 'approved' | 'rejected', note: string, passwordHash: string, referenceCode = '003'): Promise<ApplicationReview> {
     if (USE_LOCAL_DB) {
-      const result = await getPgPool().query('SELECT * FROM review_internship_application($1, $2, $3, $4)', [id, decision, note, passwordHash]);
+      const result = await getPgPool().query('SELECT * FROM review_internship_application($1, $2, $3, $4, $5)', [id, decision, note, passwordHash, referenceCode]);
       return result.rows[0];
     }
     const { data, error } = await getSupabaseClient().rpc('review_internship_application', {
-      p_application_id: id, p_decision: decision, p_note: note, p_password_hash: passwordHash,
+      p_application_id: id, p_decision: decision, p_note: note, p_password_hash: passwordHash, p_reference_code: referenceCode,
     });
     if (error) throw Object.assign(new Error(error.message), { code: error.code });
     if (!data?.[0]) throw new Error('Application review failed');

@@ -1,0 +1,100 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
+// Runs real HTTP APIs and real Chromium UI against an explicitly configured synthetic demo.
+// No API interception, auth bypass or production credentials. Config stays outside the repo.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {randomBytes}=require('node:crypto');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+if(!process.env.TEST_DEMO_CONFIG)throw Error('Set TEST_DEMO_CONFIG to the synthetic demo configuration JSON.');
+const cfg=JSON.parse(fs.readFileSync(process.env.TEST_DEMO_CONFIG));
+const base=process.env.BASE_URL||`http://localhost:${cfg.port}`;
+const output=process.env.SCREENSHOT_DIR||'/private/tmp/rts-student-demo/screenshots';fs.mkdirSync(output,{recursive:true});
+const results=[];const pass=(name)=>{results.push(name);console.log('PASS',name);};
+async function api(url,{method='GET',data,cookie}={}){
+ const r=await fetch(base+url,{method,headers:{origin:base,'ngrok-skip-browser-warning':'true',...(data?{'content-type':'application/json'}:{}),...(cookie?{cookie}:{})},...(data?{body:JSON.stringify(data)}:{})});
+ const type=r.headers.get('content-type')||'';
+ const body=type.includes('json')?await r.json():Buffer.from(await r.arrayBuffer());
+ return{status:r.status,body,cookie:r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; '),headers:r.headers};
+}
+(async()=>{
+ const admin=await api('/api/admin/verify',{method:'POST',data:{password:cfg.adminPassword}});assert.equal(admin.status,200);const adminCookie=admin.cookie;assert.ok(adminCookie);
+ assert.equal((await api('/api/admin/attendance-reports/colleges')).status,401);
+ assert.equal((await api('/api/admin/attendance-reports/colleges',{cookie:adminCookie})).status,200);pass('admin authentication and attendance authorization');
+ const stamp=Date.now().toString();const apiPhone='901'+stamp.slice(-7),uiPhone='902'+stamp.slice(-7);
+ const randomName=()=>Array.from(randomBytes(14),b=>String.fromCharCode(97+b%26)).join('');
+ const apiName='DEMO '+randomName(),uiName='DEMO '+randomName();
+ const applicant={studentName:apiName,fatherName:'Fictional Farah Father',motherName:'Fictional Farah Mother',gender:'Female',dateOfBirth:'2003-01-01',address:'Synthetic demo address only',collegeName:'Other',otherCollegeName:'Demo College A',universityRollNumber:'API-'+stamp,honoursSubject:'Other',otherHonoursSubject:'Demo Subject',currentSemester:'5th Semester',courseId:cfg.courses[0].id,contactNumber:apiPhone,emailAddress:`api-${stamp}@example.com`,declarationAccepted:true};
+ const token=await api('/api/form-token');assert.equal(token.status,200);await new Promise(r=>setTimeout(r,10200));
+ const submitted=await api('/api/submit',{method:'POST',data:{...applicant,formToken:token.body.token}});assert.equal(submitted.status,200,JSON.stringify(submitted.body));assert.equal(submitted.body.approvalStatus,'pending');
+ const id=submitted.body.formId;
+ const application=async()=>{const r=await api('/api/admin/submissions',{cookie:adminCookie});return r.body.submissions.find(a=>a.id===id);};
+ assert.equal((await application()).student_registration_id,null);
+ assert.notEqual((await api('/api/portal/login',{method:'POST',data:{phone:apiPhone,password:applicant.universityRollNumber}})).status,200);pass('real form submission remains pending and cannot sign in');
+ const reviewUrl=`/api/admin/submissions/${id}/review`;
+ assert.equal((await api(reviewUrl,{method:'PATCH',cookie:adminCookie,data:{decision:'approved',reference_code:'bad/code'}})).status,400);
+ const reviewed=await api(reviewUrl,{method:'PATCH',cookie:adminCookie,data:{decision:'approved',reference_code:'API'}});assert.equal(reviewed.status,200,JSON.stringify(reviewed.body));const permanentId=reviewed.body.review.student_registration_id;assert.match(permanentId,/^\d{4}\/API\/\d+$/);
+ const retry=await api(reviewUrl,{method:'PATCH',cookie:adminCookie,data:{decision:'approved',reference_code:'OTHER'}});assert.equal(retry.body.review.student_registration_id,permanentId);
+ await api(reviewUrl,{method:'PATCH',cookie:adminCookie,data:{decision:'rejected'}});
+ const again=await api(reviewUrl,{method:'PATCH',cookie:adminCookie,data:{decision:'approved',reference_code:'003'}});assert.equal(again.body.review.student_registration_id,permanentId);pass('approval custom code, validation, retry and reapproval preserve one student ID');
+ const login=await api('/api/portal/login',{method:'POST',data:{phone:apiPhone,password:applicant.universityRollNumber}});assert.equal(login.status,200);const studentCookie=login.cookie;
+ const me=await api('/api/portal/me',{cookie:studentCookie});assert.equal(me.body.profile.student_registration_id,permanentId);pass('approved student login and profile API expose permanent ID');
+ const gen=await api('/api/admin/attendance-reports',{method:'POST',cookie:adminCookie,data:{course_id:cfg.courses[0].id,college:'Demo College A',start_date:'2026-11-01',end_date:'2026-11-05',mode:'new'}});assert.equal(gen.status,201,JSON.stringify(gen.body));
+ const list=await api(`/api/admin/attendance-reports?college=${encodeURIComponent('Demo College A')}&course_id=${cfg.courses[0].id}`,{cookie:adminCookie});const sheet=list.body.reports.find(r=>r.ref_no===permanentId);assert.ok(sheet);
+ const pdf=await api(`/api/admin/attendance-reports/${sheet.id}/pdf`,{cookie:adminCookie});assert.equal(pdf.status,200);assert.ok(pdf.body.subarray(0,4).equals(Buffer.from('%PDF')));pass('attendance generation uses stored ID and renders a real PDF');
+ assert.equal((await api('/api/portal/attendance-sheet?file=1',{cookie:studentCookie})).status,404);
+ const published=await api('/api/admin/attendance-reports',{method:'PATCH',cookie:adminCookie,data:{course_id:null,college:'Demo College A',is_published:true}});assert.equal(published.status,200);
+ assert.equal((await api('/api/portal/attendance-sheet?file=1',{cookie:studentCookie})).status,200);
+ const collegeB=await api(`/api/admin/attendance-reports?college=${encodeURIComponent('Demo College B')}`,{cookie:adminCookie});assert.equal(collegeB.body.reports.length,0);pass('draft privacy, student PDF access and college-wide publication isolation');
+ const browser=await chromium.launch({headless:true,...(process.env.BROWSER_EXECUTABLE?{executablePath:process.env.BROWSER_EXECUTABLE}:{})});
+ const pageErrors=[];let context;
+ try{
+  context=await browser.newContext({viewport:{width:1440,height:1000}});context.setDefaultTimeout(15000);await context.addInitScript(()=>localStorage.setItem('rts_lang','en'));
+  const page=await context.newPage();page.on('pageerror',e=>pageErrors.push(e.message));page.on('dialog',dialog=>dialog.accept());
+  await page.goto(base+'/apply');
+  const uiStarted=Date.now();
+  for(const [name,value] of Object.entries({studentName:uiName,fatherName:'Fictional Gita Father',motherName:'Fictional Gita Mother',dateOfBirth:'2003-02-01',universityRollNumber:'UI-'+stamp,contactNumber:uiPhone,emailAddress:`ui-${stamp}@example.com`}))await page.locator(`#apply-${name}`).fill(value);
+  await page.locator('#apply-gender').selectOption('Female');await page.locator('#apply-address').fill('Synthetic browser test address');
+  await page.locator('#apply-college').selectOption('Other');await page.locator('#apply-otherCollegeName').fill('Demo College A');
+  await page.locator('#apply-honours').selectOption('Other');await page.locator('#apply-otherHonoursSubject').fill('Demo Subject');
+  await page.locator('#apply-semester').selectOption('5th Semester');await page.locator('#apply-course').selectOption(cfg.courses[0].id);
+  await page.locator('[name="declarationAccepted"]').check();
+  if(Date.now()-uiStarted<10500)await page.waitForTimeout(10500-(Date.now()-uiStarted));
+  await page.getByRole('button',{name:'Submit my application',exact:true}).click();
+  await page.getByRole('heading',{name:'Application received. Approval is next.'}).waitFor();
+  await page.screenshot({path:path.join(output,'01-form-submitted.png'),fullPage:true});pass('browser completes and submits the real registration form');
+  await page.goto(base+'/admin?section=applications');await page.locator('#admin-pw').fill(cfg.adminPassword);await page.getByRole('button',{name:'Open admin workspace',exact:true}).click();
+  await page.getByRole('textbox',{name:'Search applications'}).fill(uiName);
+  const row=page.locator('tr').filter({hasText:uiName});
+  await row.getByRole('button').first().click();
+  const dialog=page.getByRole('dialog',{name:'Application details and admission review'});
+  const code=dialog.getByLabel('Reference code',{exact:true});assert.equal(await code.inputValue(),'003');await code.fill('UI');
+  await dialog.getByRole('button',{name:'Approve & enable access',exact:true}).click();
+  await page.getByRole('alertdialog',{name:'Approve this student?',exact:true}).getByRole('button',{name:'Approve student',exact:true}).click();
+  await dialog.getByText(/\d{4}\/UI\/\d+/).waitFor();const uiId=(await dialog.getByText(/\d{4}\/UI\/\d+/).textContent()).match(/\d{4}\/UI\/\d+/)[0];
+  await page.screenshot({path:path.join(output,'02-student-approved.png'),fullPage:true});pass('browser approval defaults to 003, accepts UI code and immediately displays assigned ID');
+  await page.goto(base+'/admin?section=attendance');await page.getByLabel('College',{exact:true}).selectOption('Demo College A');
+  const courseSelect=page.getByLabel('Course',{exact:true});assert.equal(await courseSelect.inputValue(),'');
+  await page.getByText('Loading sheets…',{exact:true}).waitFor({state:'hidden'});
+  await page.getByRole('button',{name:/Generate sheets for students without one/}).click();
+  await page.getByRole('status').filter({hasText:/sheets generated/}).waitFor();
+  await page.getByText(uiId.trim(),{exact:false}).first().waitFor();
+  const workbookDownload=page.waitForEvent('download');
+  await page.getByRole('button',{name:/^Publish new & download Excel/}).click();
+  assert.equal(await (await workbookDownload).failure(),null);
+  await page.getByRole('status').filter({hasText:/new sheets published/}).waitFor();
+  await page.screenshot({path:path.join(output,'03-college-attendance-desktop.png'),fullPage:true});
+  await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(output,'04-college-attendance-mobile.png'),fullPage:true});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'mobile page should not overflow horizontally');pass('browser college-only generation and publication work on desktop and mobile');
+  const studentContext=await browser.newContext({viewport:{width:390,height:844}});await studentContext.addInitScript(()=>localStorage.setItem('rts_lang','en'));
+  const studentPage=await studentContext.newPage();await studentPage.goto(base+'/portal/login');await studentPage.locator('#phone').fill(uiPhone);await studentPage.locator('#pw').fill('UI-'+stamp);await studentPage.getByRole('button',{name:'Sign in & start learning',exact:true}).click();
+  await studentPage.waitForURL('**/portal/videos');await studentPage.goto(base+'/portal/profile');await studentPage.getByText(uiId.trim(),{exact:true}).waitFor();
+  await studentPage.screenshot({path:path.join(output,'05-student-profile-mobile.png'),fullPage:true});
+  await studentPage.goto(base+'/portal/videos');await studentPage.getByText('Internship attendance sheet',{exact:true}).waitFor();
+  const studentPdf=await studentContext.request.get(base+'/api/portal/attendance-sheet?file=1');assert.equal(studentPdf.status(),200);assert.ok((await studentPdf.body()).subarray(0,4).equals(Buffer.from('%PDF')));
+  await studentPage.screenshot({path:path.join(output,'06-student-documents-mobile.png'),fullPage:true});await studentContext.close();
+  assert.deepEqual(pageErrors,[]);pass('student browser signs in, sees permanent ID and accesses published PDF without page errors');
+ }catch(e){if(context){const pages=context.pages();if(pages[0]){await pages[0].screenshot({path:path.join(output,'failure.png'),fullPage:true});fs.writeFileSync(path.join(output,'failure.txt'),await pages[0].locator('body').innerText());}}throw e;}
+ finally{await browser.close();fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({base,passed:results.length,checks:results},null,2));}
+ console.log(`Completed ${results.length} API/UI checks. Screenshots: ${output}`);
+})().catch(e=>{console.error(e);process.exitCode=1;});

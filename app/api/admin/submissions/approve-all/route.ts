@@ -3,6 +3,7 @@ import { db } from '@/lib/db';
 import { hashPassword, invalidateProfileCache, requireAdmin } from '@/lib/auth';
 import { isUuid } from '@/lib/lms';
 import { cleanText } from '@/lib/security';
+import { DEFAULT_STUDENT_REFERENCE_CODE, validReferenceCode } from '@/lib/student-registration';
 
 // Each call approves at most BATCH pending applications so it stays inside serverless time limits.
 // The admin page calls again until `remaining` is 0.
@@ -12,7 +13,7 @@ const PARALLEL = 5;
 export async function POST(req: NextRequest) {
   const denied = requireAdmin(req);
   if (denied) return denied;
-  const body = await req.json().catch(() => ({}));
+  const body = (await req.json().catch(() => null)) ?? {};
   if (body.note !== undefined && (typeof body.note !== 'string' || body.note.length > 1000)) {
     return NextResponse.json({ error: 'Review notes must be at most 1000 characters.' }, { status: 400 });
   }
@@ -20,6 +21,8 @@ export async function POST(req: NextRequest) {
   // Applications that already failed in this run are skipped so one bad record cannot loop forever.
   const skipIds: string[] = Array.isArray(body.skipIds) ? body.skipIds.filter((x: unknown): x is string => typeof x === 'string' && isUuid(x)) : [];
 
+  const referenceCode = body?.reference_code ?? DEFAULT_STUDENT_REFERENCE_CODE;
+  if (!validReferenceCode(referenceCode)) return NextResponse.json({ error: 'Reference code must be 1–12 letters, numbers or hyphens.' }, { status: 400 });
   try {
     const { rows: batch, total } = await db.listPendingApplications(BATCH, skipIds);
 
@@ -30,7 +33,7 @@ export async function POST(req: NextRequest) {
         try {
           // Same rules as single approval: password = verified roll number, course must be published.
           const hash = await hashPassword(a.university_roll_number);
-          const review = await db.reviewApplication(a.id, 'approved', note, hash);
+          const review = await db.reviewApplication(a.id, 'approved', note, hash, referenceCode);
           if (review.profile_id) invalidateProfileCache(review.profile_id);
           approved++;
         } catch (e) {

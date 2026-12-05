@@ -4,8 +4,18 @@ import { LearningError } from '@/lib/learning-errors';
 
 /** The sheet must show at least this overall attendance (admin decision). */
 export const MIN_PERCENT = 90;
-export const DEFAULT_REF_CODE = '003';
-const REF_CODE = /^[A-Za-z0-9-]{1,12}$/;
+export function attendanceReportScope(courseId: unknown, college: unknown): { course: string | null; college: string | null } {
+  if (courseId !== null && courseId !== undefined && courseId !== '' && !isUuid(courseId)) throw new LearningError('Choose a valid course.');
+  if (college !== null && college !== undefined && (typeof college !== 'string' || !college.trim() || college.length > 200)) throw new LearningError('Choose a valid college.');
+  const result = { course: isUuid(courseId) ? courseId as string : null, college: typeof college === 'string' ? college.trim() : null };
+  if (!result.course && !result.college) throw new LearningError('Choose a college or course.');
+  return result;
+}
+export async function reportColleges() {
+  return (await getPgPool().query(`SELECT DISTINCT btrim(ap.college_name) AS college FROM profiles p
+    JOIN internship_applications ap ON ap.id=p.application_id WHERE p.role='student' AND ap.approval_status='approved'
+    AND btrim(ap.college_name)<>'' ORDER BY college`)).rows.map((r: { college: string }) => r.college);
+}
 export type ClassMark = 'present' | 'absent' | 'unmarked';
 export interface SheetRow { date: string; day: number; status: 'Present' | 'Absent' }
 export interface Tally { present: number; total: number; percent: number }
@@ -66,16 +76,12 @@ const SUMMARY = `r.id, r.student_id, p.full_name AS student_name, r.ref_no, r.st
   (r.details->>'topped_up_days')::int AS topped_up_days, (r.details->>'unmarked_days')::int AS unmarked_days, (r.details->'sheet'->>'total')::int AS total_days,
   COALESCE(r.details->>'registration_number','')='' AS missing_registration`;
 
-/** Reference format is `<year>/<code>/<number>`, e.g. 2026/003/1. The code is admin-editable; the year is the current IST year. */
-export async function refSettings() {
-  const r = (await getPgPool().query("SELECT COALESCE((SELECT ref_code FROM attendance_settings WHERE id), $1) AS code, EXTRACT(YEAR FROM now() AT TIME ZONE 'Asia/Kolkata')::int AS year", [DEFAULT_REF_CODE])).rows[0];
-  return { code: r.code as string, year: r.year as number };
-}
-
-export async function classDateRange(courseId: unknown) {
-  if (!isUuid(courseId)) throw new LearningError('Choose a course.');
+export async function classDateRange(courseId: unknown, college?: unknown) {
+  const filter = attendanceReportScope(courseId, college);
   const r = (await getPgPool().query(`SELECT MIN(${ISTDATE})::text AS first, MAX(${ISTDATE})::text AS last, COUNT(DISTINCT ${ISTDATE})::int AS days
-    FROM live_classes lc WHERE lc.course_id=$1 AND lc.is_published AND NOT lc.is_cancelled AND lc.starts_at<=clock_timestamp()`, [courseId])).rows[0];
+    FROM live_classes lc WHERE ($1::uuid IS NULL OR lc.course_id=$1) AND lc.is_published AND NOT lc.is_cancelled AND lc.starts_at<=clock_timestamp()
+    AND ($2::text IS NULL OR EXISTS(SELECT 1 FROM profiles p JOIN internship_applications ap ON ap.id=p.application_id
+      WHERE p.course_id=lc.course_id AND p.role='student' AND ap.approval_status='approved' AND btrim(ap.college_name)=$2))`, [filter.course, filter.college])).rows[0];
   return { first: r.first as string | null, last: r.last as string | null, days: r.days as number };
 }
 
@@ -83,27 +89,41 @@ export async function classDateRange(courseId: unknown) {
  * mode 'new'    – only approved students who have no sheet yet (a later batch, e.g. a new college). Existing sheets are left untouched.
  * mode 'drafts' – rebuild sheets that are still drafts. Published sheets are never changed here; hide one first to redo it.
  */
-export async function generateReports(courseId: unknown, startDate: unknown, endDate: unknown, refCode?: unknown, mode: unknown = 'new') {
+export async function generateReports(courseId: unknown, startDate: unknown, endDate: unknown, _refCode?: unknown, mode: unknown = 'new', college?: unknown): Promise<{ generated: number; kept: number; class_days: number; skipped: string[] }> {
   if (mode !== 'new' && mode !== 'drafts') throw new LearningError('Choose what to generate.');
-  if (!isUuid(courseId)) throw new LearningError('Choose a course.');
+  const filter = attendanceReportScope(courseId, college);
   const start = validDate(startDate, 'Start date'), end = validDate(endDate, 'End date');
   if (end < start) throw new LearningError('End date must not be before the start date.');
   if (+new Date(`${end}T00:00:00Z`) - +new Date(`${start}T00:00:00Z`) > 366 * 86400000) throw new LearningError('Choose a range of at most one year.');
-  if (refCode !== undefined && refCode !== null && refCode !== '' && (typeof refCode !== 'string' || !REF_CODE.test(refCode.trim()))) throw new LearningError('Reference code may use letters, numbers and hyphens only (up to 12 characters).');
+  if (!filter.course) {
+    const courses = (await getPgPool().query(`SELECT DISTINCT p.course_id AS id, c.title FROM profiles p
+      JOIN courses c ON c.id=p.course_id JOIN internship_applications ap ON ap.id=p.application_id
+      WHERE p.role='student' AND ap.approval_status='approved' AND btrim(ap.college_name)=$1 ORDER BY c.title`, [filter.college])).rows;
+    const result = { generated: 0, kept: 0, class_days: 0, skipped: [] as string[] };
+    // Each course commits independently; explicitly report any skipped/failed courses.
+    for (const course of courses) {
+      try {
+        const part = await generateReports(course.id, start, end, undefined, mode, filter.college);
+        result.generated += part.generated; result.kept += part.kept; result.class_days += part.class_days;
+      } catch (e) {
+        if (!(e instanceof LearningError)) console.error('Attendance generation failed for a course; sensitive details suppressed.');
+        result.skipped.push(`${course.title}: ${e instanceof LearningError ? e.message : 'Could not generate; retry this course.'}`);
+      }
+    }
+    if (!courses.length) throw new LearningError('No approved students belong to this college.', 409);
+    return result;
+  }
   const db = await getPgPool().connect();
   try {
     await db.query('BEGIN');
-    if (typeof refCode === 'string' && refCode.trim()) await db.query('INSERT INTO attendance_settings(id,ref_code) VALUES(true,$1) ON CONFLICT(id) DO UPDATE SET ref_code=EXCLUDED.ref_code', [refCode.trim()]);
-    const ref = (await db.query("SELECT COALESCE((SELECT ref_code FROM attendance_settings WHERE id), $1) AS code, EXTRACT(YEAR FROM now() AT TIME ZONE 'Asia/Kolkata')::int AS year", [DEFAULT_REF_CODE])).rows[0] as { code: string; year: number };
-    const prefix = `${ref.year}/${ref.code}/`;
     const course = (await db.query('SELECT title, duration_hours FROM courses WHERE id=$1', [courseId])).rows[0];
     if (!course) throw new LearningError('Course not found.', 404);
     const classes = (await db.query(`SELECT lc.id, ${ISTDATE}::text AS date FROM live_classes lc
       WHERE lc.course_id=$1 AND lc.is_published AND NOT lc.is_cancelled AND lc.starts_at<=clock_timestamp() AND ${ISTDATE} BETWEEN $2::date AND $3::date`, [courseId, start, end])).rows as { id: string; date: string }[];
     if (!classes.length) throw new LearningError('No published classes took place in this date range, so there is nothing to put on a sheet.', 409);
-    const students = (await db.query(`SELECT p.id, p.full_name, ap.gender, ap.university_registration_number AS reg, ap.university_roll_number AS roll, ap.college_name AS college, ap.university_name AS university
+    const students = (await db.query(`SELECT p.id, p.full_name, ap.student_registration_id, ap.gender, ap.university_registration_number AS reg, ap.university_roll_number AS roll, ap.college_name AS college, ap.university_name AS university
       FROM profiles p JOIN internship_applications ap ON ap.id=p.application_id
-      WHERE p.course_id=$1 AND p.role='student' AND ap.approval_status='approved' ORDER BY p.full_name, p.id`, [courseId])).rows;
+      WHERE p.course_id=$1 AND p.role='student' AND ap.approval_status='approved' AND ($2::text IS NULL OR btrim(ap.college_name)=$2) ORDER BY p.full_name, p.id FOR UPDATE OF p`, [courseId, filter.college])).rows;
     if (!students.length) throw new LearningError('No approved students are enrolled in this course.', 409);
     const existing = new Map((await db.query('SELECT student_id, is_published FROM attendance_reports WHERE course_id=$1', [courseId])).rows.map((r: { student_id: string; is_published: boolean }) => [r.student_id, r.is_published] as [string, boolean]));
     const todo = students.filter((st) => mode === 'new' ? !existing.has(st.id) : existing.get(st.id) === false);
@@ -112,50 +132,62 @@ export async function generateReports(courseId: unknown, startDate: unknown, end
     const marks = (await db.query('SELECT class_id, student_id, status FROM class_attendance WHERE class_id=ANY($1::uuid[]) AND student_id=ANY($2::uuid[])',
       [classes.map((c) => c.id), todo.map((s) => s.id)])).rows as { class_id: string; student_id: string; status: string }[];
     const markOf = new Map(marks.map((m) => [`${m.class_id}:${m.student_id}`, m.status === 'present' ? 'present' : m.status === 'absent' ? 'absent' : 'unmarked'] as [string, ClassMark]));
+    let generated = 0;
     for (const s of todo) {
       const sheet = buildSheet(classes.map((c) => ({ date: c.date, mark: markOf.get(`${c.id}:${s.id}`) || 'unmarked' })));
       const details: ReportDetails = {
         student_name: s.full_name, gender: s.gender || '', registration_number: (s.reg || '').trim(), roll_number: (s.roll || '').trim(),
         college: (s.college || '').trim(), university: (s.university || '').trim(), hours: course.duration_hours || 90, course_title: course.title, ...sheet,
       };
-      // A reference number is permanent once its sheet has ever been published (ref_final). A draft keeps
-      // its number while it still matches the current year/code; otherwise it is re-issued from the current series.
-      const prior = (await db.query('SELECT ref_no, ref_final FROM attendance_reports WHERE student_id=$1 AND course_id=$2 FOR UPDATE', [s.id, courseId])).rows[0] as { ref_no: string; ref_final: boolean } | undefined;
-      let refNo = prior && (prior.ref_final || prior.ref_no.startsWith(prefix)) ? prior.ref_no : '';
-      if (!refNo) {
-        const n = (await db.query(`INSERT INTO attendance_ref_counters(year,code,last_no) VALUES($1,$2,1)
-          ON CONFLICT(year,code) DO UPDATE SET last_no=attendance_ref_counters.last_no+1 RETURNING last_no`, [ref.year, ref.code])).rows[0].last_no as number;
-        refNo = `${prefix}${n}`;
-      }
-      await db.query(`INSERT INTO attendance_reports(student_id,course_id,ref_no,start_date,end_date,min_percent,details)
+      // Legacy documents retain their reference. Every new document uses the permanent student ID.
+      const prior = (await db.query('SELECT ref_no FROM attendance_reports WHERE student_id=$1 AND course_id=$2 FOR UPDATE', [s.id, courseId])).rows[0];
+      const refNo = prior?.ref_no || s.student_registration_id;
+      if (!refNo) throw new LearningError('Student IDs are missing. Apply migration 020 before generating sheets.', 409);
+      const saved = await db.query(`INSERT INTO attendance_reports(student_id,course_id,ref_no,start_date,end_date,min_percent,details)
         VALUES($1,$2,$3,$4,$5,$6,$7)
         ON CONFLICT(student_id,course_id) DO UPDATE SET ref_no=EXCLUDED.ref_no,start_date=EXCLUDED.start_date,end_date=EXCLUDED.end_date,min_percent=EXCLUDED.min_percent,
-          details=EXCLUDED.details,is_published=false,published_at=NULL,generated_at=clock_timestamp()`, [s.id, courseId, refNo, start, end, MIN_PERCENT, JSON.stringify(details)]);
+          details=EXCLUDED.details,is_published=false,published_at=NULL,generated_at=clock_timestamp() WHERE NOT attendance_reports.is_published`, [s.id, courseId, refNo, start, end, MIN_PERCENT, JSON.stringify(details)]);
+      generated += saved.rowCount || 0;
     }
     await db.query('COMMIT');
-    return { generated: todo.length, kept, class_days: new Set(classes.map((c) => c.date)).size, ref_code: ref.code };
+    return { generated, kept: kept + todo.length - generated, class_days: new Set(classes.map((c) => c.date)).size, skipped: [] };
   } catch (e) { await db.query('ROLLBACK'); throw e; } finally { db.release(); }
 }
 
 /** Approved, enrolled students with no sheet yet. */
-export async function missingCount(courseId: unknown) {
-  if (!isUuid(courseId)) return 0;
+export async function missingCount(courseId: unknown, college?: unknown) {
+  const filter = attendanceReportScope(courseId, college);
   return (await getPgPool().query(`SELECT COUNT(*)::int AS n FROM profiles p JOIN internship_applications ap ON ap.id=p.application_id
-    WHERE p.course_id=$1 AND p.role='student' AND ap.approval_status='approved' AND NOT EXISTS (SELECT 1 FROM attendance_reports r WHERE r.student_id=p.id AND r.course_id=$1)`, [courseId])).rows[0].n as number;
+    WHERE ($1::uuid IS NULL OR p.course_id=$1) AND p.role='student' AND ap.approval_status='approved'
+    AND ($2::text IS NULL OR btrim(ap.college_name)=$2)
+    AND NOT EXISTS (SELECT 1 FROM attendance_reports r WHERE r.student_id=p.id AND r.course_id=p.course_id)`, [filter.course, filter.college])).rows[0].n as number;
 }
 
-export async function listReports(courseId: unknown) {
-  if (!isUuid(courseId)) throw new LearningError('Choose a course.');
-  return (await getPgPool().query(`SELECT ${SUMMARY} FROM attendance_reports r JOIN profiles p ON p.id=r.student_id WHERE r.course_id=$1 ORDER BY p.full_name, p.id`, [courseId])).rows as ReportSummary[];
+export async function listReports(courseId: unknown, college?: unknown) {
+  const filter = attendanceReportScope(courseId, college);
+  return (await getPgPool().query(`SELECT ${SUMMARY} FROM attendance_reports r JOIN profiles p ON p.id=r.student_id
+    JOIN internship_applications ap ON ap.id=p.application_id WHERE ($1::uuid IS NULL OR r.course_id=$1)
+    AND ($2::text IS NULL OR btrim(ap.college_name)=$2) ORDER BY p.full_name, p.id`, [filter.course, filter.college])).rows as ReportSummary[];
 }
 
-/** ids omitted = every sheet on the course. */
-export async function setReportsPublished(courseId: unknown, ids: unknown, published: unknown) {
-  if (!isUuid(courseId) || typeof published !== 'boolean') throw new LearningError('Invalid request.');
+export const ATTENDANCE_PUBLICATION_LOCK = 'SELECT pg_advisory_xact_lock(194217,1)';
+
+/** ids omitted = every sheet within exactly the selected college/course scope. */
+export async function setReportsPublished(courseId: unknown, ids: unknown, published: unknown, college?: unknown) {
+  const filter = attendanceReportScope(courseId, college);
+  if (typeof published !== 'boolean') throw new LearningError('Invalid request.');
   if (ids !== undefined && ids !== null && (!Array.isArray(ids) || !ids.length || ids.length > 2000 || !ids.every(isUuid))) throw new LearningError('Select at least one sheet.');
-  const r = await getPgPool().query(`UPDATE attendance_reports SET is_published=$3, ref_final=ref_final OR $3, published_at=CASE WHEN $3 THEN COALESCE(published_at,clock_timestamp()) ELSE NULL END
-    WHERE course_id=$1 AND ($2::uuid[] IS NULL OR id=ANY($2::uuid[])) AND is_published<>$3 RETURNING id`, [courseId, (ids as string[] | null | undefined) ?? null, published]);
-  return { updated: r.rowCount || 0 };
+  const client = await getPgPool().connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(ATTENDANCE_PUBLICATION_LOCK);
+    const r = await client.query(`UPDATE attendance_reports r SET is_published=$3, ref_final=ref_final OR $3, published_at=CASE WHEN $3 THEN COALESCE(r.published_at,clock_timestamp()) ELSE NULL END
+    FROM profiles p JOIN internship_applications ap ON ap.id=p.application_id
+    WHERE r.student_id=p.id AND ($1::uuid IS NULL OR r.course_id=$1) AND ($4::text IS NULL OR btrim(ap.college_name)=$4)
+    AND ($2::uuid[] IS NULL OR r.id=ANY($2::uuid[])) AND r.is_published<>$3 RETURNING r.id`, [filter.course, (ids as string[] | null | undefined) ?? null, published, filter.college]);
+    await client.query('COMMIT');
+    return { updated: r.rowCount || 0 };
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }
 
 async function one(where: string, params: unknown[]) {

@@ -503,7 +503,7 @@ export async function adminDeleteVideo(id: string) {
 export async function adminListStudents() {
   const r = await pool().query(
     `SELECT p.id, p.full_name, p.email, p.phone, p.college, p.roll_number, p.last_login_at, p.created_at,
-            p.course_id, c.title AS course_title,
+            p.course_id, (SELECT a.student_registration_id FROM internship_applications a WHERE a.id=p.application_id) AS student_registration_id, c.title AS course_title,
             COALESCE(t.total_videos, 0)::int AS total_videos,
             COALESCE(pr.completed_videos, 0)::int AS completed_videos,
             COALESCE(pr.watch_seconds, 0)::int AS watch_seconds,
@@ -533,7 +533,7 @@ export async function adminStudentDetail(studentId: string) {
   if (!isUuid(studentId)) return null;
   const p = await pool().query(
     `SELECT p.id, p.full_name, p.email, p.phone, p.college, p.roll_number, p.last_login_at, p.course_id, p.application_id,
-            a.father_name, a.mother_name, a.gender, a.date_of_birth::text AS date_of_birth, a.address, a.whatsapp_number
+            a.student_registration_id, a.father_name, a.mother_name, a.gender, a.date_of_birth::text AS date_of_birth, a.address, a.whatsapp_number
        FROM profiles p LEFT JOIN internship_applications a ON a.id = p.application_id
       WHERE p.id = $1 AND p.role = 'student'`,
     [studentId]
