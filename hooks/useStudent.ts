@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 
 export interface StudentProfile {
   id: string;
+  student_registration_id?: string | null;
   full_name: string;
   email: string;
   phone: string | null;

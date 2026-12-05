@@ -13,7 +13,7 @@ import { api } from './api';
 import { Badge, Drawer, Empty, ErrorNote, Progress, Thumb, fmtHours, timeAgo } from '@/components/ui';
 
 interface Student {
-  id: string; full_name: string; email: string; phone: string; college: string | null; roll_number: string | null; course_id: string | null;
+  student_registration_id?: string | null; id: string; full_name: string; email: string; phone: string; college: string | null; roll_number: string | null; course_id: string | null;
   course_title: string | null; total_videos: number; completed_videos: number; watch_seconds: number;
   last_login_at: string | null; last_activity: string | null;
 }
@@ -21,7 +21,7 @@ interface CourseOpt { id: string; title: string; student_count: number }
 interface DetailVideo { id: string; title: string; duration_seconds: number; thumbnail_url: string | null;
   progress: null | { completion_percentage: number; is_completed: boolean; total_seconds_watched: number } }
 interface Detail {
-  profile: { id: string; full_name: string; phone: string; email: string; college: string | null; roll_number: string | null; course_id: string | null; last_login_at: string | null;
+  profile: { student_registration_id?: string | null; id: string; full_name: string; phone: string; email: string; college: string | null; roll_number: string | null; course_id: string | null; last_login_at: string | null;
     father_name: string | null; mother_name: string | null; gender: string | null; date_of_birth: string | null; address: string | null; whatsapp_number: string | null };
   course: null | { title: string; modules: { id: string; title: string; videos: DetailVideo[] }[] };
 }
@@ -84,7 +84,7 @@ export default function StudentsManager({ initialCourse }: { initialCourse?: str
   }, [inCollege]);
   const shown = inCollege.filter((s) =>
     (status === 'all' || statusOf(s) === status) &&
-    `${s.full_name} ${s.phone} ${s.email} ${s.college || ''} ${s.roll_number || ''}`.toLowerCase().includes(q.toLowerCase()));
+    `${s.full_name} ${s.phone} ${s.email} ${s.college || ''} ${s.roll_number || ''} ${s.student_registration_id || ''}`.toLowerCase().includes(q.toLowerCase()));
 
   const unassigned = (students || []).filter((s) => !s.course_id).length;
 
@@ -129,6 +129,7 @@ export default function StudentsManager({ initialCourse }: { initialCourse?: str
                 return <article key={s.id} className="admin-student-card">
                   <button onClick={() => setOpenId(s.id)}><span>{s.full_name}</span><span aria-hidden="true">→</span></button>
                   <div className="admin-student-meta"><span>{s.phone}</span><span>{s.course_title || t('No course')}</span></div>
+                  {s.student_registration_id && <p className="ui-muted">{s.student_registration_id}</p>}
                   {s.college && <p className="ui-muted">{s.college}</p>}
                   <Progress value={pct} label={`${s.full_name}: ${pct}%`} />
                   <div className="admin-student-meta"><span>{pct}% · {s.completed_videos}/{s.total_videos} {copy('lessons', 'पाठ')}</span><span>{timeAgo(s.last_activity || s.last_login_at, lang)}</span></div>
@@ -143,6 +144,7 @@ export default function StudentsManager({ initialCourse }: { initialCourse?: str
                       <tr key={s.id} className="clickable" onClick={() => setOpenId(s.id)}>
                         <td>
                           <button className="ui-row-btn" style={{ fontWeight: 600 }}>{s.full_name}</button>
+                          <div className="ui-muted">{s.student_registration_id}</div>
                           <div className="ui-muted">{s.phone}{s.college ? ` · ${s.college}` : ''}</div>
                         </td>
                         <td>{s.course_title || <Badge tone="warn">{t("No course")}</Badge>}</td>
@@ -283,6 +285,7 @@ function StudentDrawer({ id, courses, onClose, onChanged }: { id: string; course
               <Field label={t("Phone")} value={d.profile.phone} />
               <Field label={t("Email")} value={d.profile.email} />
               <Field label={t("College")} value={d.profile.college || '—'} />
+              <Field label={copy('Student ID', 'छात्र आईडी')} value={d.profile.student_registration_id || '—'} />
               <Field label={t("Roll number")} value={d.profile.roll_number || '—'} />
               <Field label={t("Last sign-in")} value={timeAgo(d.profile.last_login_at, lang)} />
             </dl>

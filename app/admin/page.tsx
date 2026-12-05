@@ -26,6 +26,8 @@ import { GENDER_OPTIONS, INTERNSHIP_TOPICS, COURSES, COLLEGES, HONOURS_SUBJECTS,
 
 interface Submission {
   id: string;
+  student_registration_id?: string | null;
+  reference_code?: string;
   approval_status?: ApprovalStatus;
   review_note?: string | null;
   reviewed_at?: string | null;
@@ -81,6 +83,7 @@ function AdminWorkspace() {
   const [searchTerm, setSearchTerm] = useState('');
   const [approvalFilter, setApprovalFilter] = useState<'all' | ApprovalStatus>('pending');
   const [bulkConfirm, setBulkConfirm] = useState(false);
+  const [bulkReferenceCode, setBulkReferenceCode] = useState('003');
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkMsg, setBulkMsg] = useState('');
 
@@ -552,6 +555,7 @@ function AdminWorkspace() {
     requestAnimationFrame(() => { window.scrollTo(0, 0); document.getElementById('main-content')?.focus({ preventScroll: true }); });
   };
   async function approveAllPending() {
+    if (!/^[A-Za-z0-9-]{1,12}$/.test(bulkReferenceCode.trim())) { setBulkConfirm(false); setBulkMsg(copy('Enter a valid reference code (1–12 letters, numbers or hyphens).', 'सही संदर्भ कोड दें (1–12 अक्षर, अंक या हाइफ़न)।')); return; }
     setBulkConfirm(false); setBulkBusy(true); setBulkMsg('');
     let approved = 0;
     const failed: { id: string; name: string; reason: string }[] = [];
@@ -560,7 +564,7 @@ function AdminWorkspace() {
       for (;;) {
         const res = await fetch('/api/admin/submissions/approve-all', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ skipIds: failed.map((f) => f.id) }),
+          body: JSON.stringify({ skipIds: failed.map((f) => f.id), reference_code: bulkReferenceCode.trim() }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'failed');
@@ -872,7 +876,7 @@ function AdminWorkspace() {
         </div>
 
         <div className="ui-card ui-card-pad mb-6"><h2 className="ui-h2">{copy('Admission requests', 'प्रवेश के आवेदन')}</h2><p className="ui-muted mt-2">{copy(`${pendingCount} ${pendingCount === 1 ? 'application is' : 'applications are'} waiting for your decision. Open View details to approve or reject.`, `${pendingCount} आवेदन आपके फ़ैसले का इंतज़ार कर रहे हैं। मंज़ूर या नामंज़ूर करने के लिए जानकारी देखें।`)}</p><div className="flex flex-wrap gap-2 mt-4" role="group" aria-label={copy('Filter by admission status', 'प्रवेश की स्थिति के अनुसार चुनें')}>{(['pending', 'approved', 'rejected', 'all'] as const).map((status) => <button key={status} className={`ui-btn ui-btn-sm ${approvalFilter === status ? 'ui-btn-primary' : ''}`} aria-pressed={approvalFilter === status} onClick={() => setApprovalFilter(status)}>{status === 'pending' ? copy('Pending', 'मंज़ूरी बाकी') : status === 'approved' ? copy('Approved', 'मंज़ूर') : status === 'rejected' ? copy('Rejected', 'नामंज़ूर') : copy('All applications', 'सभी आवेदन')} <span className="tnum">{status === 'all' ? submissions.length : submissions.filter((s) => (s.approval_status || 'pending') === status).length}</span></button>)}</div>{Object.keys(dupFlags).length > 0 && <div className="mt-4"><button className={`ui-btn ui-btn-sm ${dupOnly ? 'ui-btn-primary' : ''}`} aria-pressed={dupOnly} onClick={() => { setDupOnly(!dupOnly); setApprovalFilter('pending'); }}>{copy(`Possible duplicates only (${Object.keys(dupFlags).length})`, `सिर्फ़ संभावित डुप्लिकेट (${Object.keys(dupFlags).length})`)}</button></div>}{pendingCount > 0 && <div className="mt-4 flex flex-wrap items-center gap-3"><button className="ui-btn ui-btn-primary" disabled={bulkBusy} onClick={() => setBulkConfirm(true)}>{bulkBusy ? copy('Approving…', 'मंज़ूर हो रहे हैं…') : copy(`Approve all pending (${pendingCount})`, `सभी बाकी आवेदन मंज़ूर करें (${pendingCount})`)}</button></div>}{bulkMsg && <p role="status" className="ui-muted mt-3">{bulkMsg}</p>}</div>
-        {bulkConfirm && <ConfirmDialog tone="brand" title={copy('Approve all pending applications?', 'सभी बाकी आवेदन मंज़ूर करें?')} body={<p>{copy(`${pendingCount} students will be able to sign in with their phone number and roll number. Rejected applications are not affected.`, `${pendingCount} छात्र अपने मोबाइल नंबर और रोल नंबर से लॉगिन कर सकेंगे। नामंज़ूर आवेदन नहीं बदलेंगे।`)}</p>} confirmLabel={copy('Approve all', 'सभी मंज़ूर करें')} onCancel={() => setBulkConfirm(false)} onConfirm={approveAllPending} />}
+        {bulkConfirm && <ConfirmDialog tone="brand" title={copy('Approve all pending applications?', 'सभी बाकी आवेदन मंज़ूर करें?')} body={<><label>{copy('Reference code', 'संदर्भ कोड')}<input className="ui-field" value={bulkReferenceCode} maxLength={12} pattern="[A-Za-z0-9-]{1,12}" onChange={(e) => setBulkReferenceCode(e.target.value)} /></label><p>{copy(`${pendingCount} students will be able to sign in with their phone number and roll number. Rejected applications are not affected.`, `${pendingCount} छात्र अपने मोबाइल नंबर और रोल नंबर से लॉगिन कर सकेंगे। नामंज़ूर आवेदन नहीं बदलेंगे।`)}</p></>} confirmLabel={copy('Approve all', 'सभी मंज़ूर करें')} onCancel={() => setBulkConfirm(false)} onConfirm={approveAllPending} />}
         {/* Search */}
         <div className="mb-6">
           <input
