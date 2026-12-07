@@ -35,13 +35,16 @@ function getSupabaseClient() {
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
-export interface ApplicationReview { application_id: string; approval_status: ApprovalStatus; profile_id: string | null; changed: boolean; student_registration_id?: string | null }
+export interface ApplicationReview { application_id: string; approval_status: ApprovalStatus; profile_id: string | null; changed: boolean; student_registration_id?: string | null; reference_code?: string; acceptance_letter_date?: string | null; reviewed_at?: string | null }
+
 
 // Database interface for internship applications
 export interface ApplicationRecord {
   id?: string;
   student_registration_id?: string | null;
   reference_code?: string;
+  acceptance_letter_date?: string | null;
+
   approval_status?: ApprovalStatus;
   reviewed_at?: string | null;
   review_note?: string | null;
@@ -98,6 +101,14 @@ export interface CertificateRecord {
   created_at?: string;
 }
 
+// pg may parse DATE as local midnight. Keep the letter's calendar date as a
+// date-only string, rather than serializing it as the preceding UTC day in IST.
+function normalizeApplication(record: ApplicationRecord): ApplicationRecord {
+  const date: unknown = record.acceptance_letter_date;
+  if (!(date instanceof Date)) return record;
+  return { ...record, acceptance_letter_date: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` };
+}
+
 // Database operations
 export const db = {
   async findByEmail(email: string): Promise<{ id: string } | null> {
@@ -146,7 +157,7 @@ export const db = {
           'SELECT * FROM internship_applications WHERE id = $1',
           [id]
         );
-        return result.rows[0] || null;
+        return result.rows[0] ? normalizeApplication(result.rows[0]) : null;
       } catch (err) {
         console.error('Error fetching application by ID:', err);
         return null;
@@ -165,6 +176,31 @@ export const db = {
       }
       return data;
     }
+  },
+
+  /** Existing attendance references are authoritative, including legacy published IDs. */
+  async getStudentAttendanceReference(studentId: string, courseId: string | null | undefined): Promise<string | null> {
+    if (!courseId) return null;
+    if (USE_LOCAL_DB) {
+      try {
+        const result = await getPgPool().query(
+          'SELECT ref_no FROM attendance_reports WHERE student_id = $1 AND course_id = $2',
+          [studentId, courseId]
+        );
+        return result.rows[0]?.ref_no ?? null;
+      } catch (error) {
+        // Older checkouts may not yet have attendance reports. Never hide other DB errors.
+        if ((error as { code?: string }).code === '42P01') return null;
+        throw error;
+      }
+    }
+    const { data, error } = await getSupabaseClient().from('attendance_reports')
+      .select('ref_no').eq('student_id', studentId).eq('course_id', courseId).maybeSingle();
+    if (error) {
+      if (error.code === '42P01' || error.code === 'PGRST205') return null;
+      throw error;
+    }
+    return data?.ref_no ?? null;
   },
 
   async insertApplication(data: ApplicationRecord): Promise<{ error: Error | null; id?: string }> {
@@ -233,7 +269,7 @@ export const db = {
         const result = await pool.query(
           'SELECT * FROM internship_applications ORDER BY created_at DESC'
         );
-        return { data: result.rows, error: null };
+        return { data: result.rows.map(normalizeApplication), error: null };
       } catch (err) {
         return { data: null, error: err as Error };
       }
@@ -293,13 +329,20 @@ export const db = {
     return { ...account, approval_status: state?.approval_status ?? null };
   },
 
-  async reviewApplication(id: string, decision: 'approved' | 'rejected', note: string, passwordHash: string, referenceCode = '003'): Promise<ApplicationReview> {
+  async reviewApplication(id: string, decision: 'approved' | 'rejected', note: string, passwordHash: string, referenceOrLetter: string | { date: string; referenceCode: string } = '003'): Promise<ApplicationReview> {
+    const letter = typeof referenceOrLetter === 'object' ? referenceOrLetter : undefined;
+    const referenceCode = typeof referenceOrLetter === 'string' ? referenceOrLetter : referenceOrLetter.referenceCode;
     if (USE_LOCAL_DB) {
-      const result = await getPgPool().query('SELECT * FROM review_internship_application($1, $2, $3, $4, $5)', [id, decision, note, passwordHash, referenceCode]);
+      const result = letter
+        ? await getPgPool().query('SELECT * FROM review_internship_application($1, $2, $3, $4, $5, $6::date)', [id, decision, note, passwordHash, letter.referenceCode, letter.date])
+        : await getPgPool().query('SELECT * FROM review_internship_application($1, $2, $3, $4, $5)', [id, decision, note, passwordHash, referenceCode]);
       return result.rows[0];
     }
     const { data, error } = await getSupabaseClient().rpc('review_internship_application', {
-      p_application_id: id, p_decision: decision, p_note: note, p_password_hash: passwordHash, p_reference_code: referenceCode,
+      p_application_id: id, p_decision: decision, p_note: note, p_password_hash: passwordHash,
+      p_reference_code: referenceCode,
+      ...(letter ? { p_letter_date: letter.date } : {}),
+
     });
     if (error) throw Object.assign(new Error(error.message), { code: error.code });
     if (!data?.[0]) throw new Error('Application review failed');

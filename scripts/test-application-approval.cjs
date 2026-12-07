@@ -27,7 +27,7 @@ function load(relative, mocks = {}) {
   const file = path.join(root, relative);
   const compiled = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
   const mod = { exports: {} };
-  new Function('require', 'module', 'exports', compiled)((name) => name in mocks ? mocks[name] : require(name), mod, mod.exports);
+  new Function('require', 'module', 'exports', compiled)((name) => name in mocks ? mocks[name] : name === '@/lib/acceptance-settings' ? load('lib/acceptance-settings.ts') : require(name), mod, mod.exports);
   return mod.exports;
 }
 function request(url, method = 'GET', body, cookie) {
@@ -63,7 +63,7 @@ function pass(label) { passed++; console.log('PASS', label); }
   await pool.query(migration);
   assert.equal((await pool.query('SELECT approval_status FROM internship_applications WHERE id=$1', [legacy])).rows[0].approval_status, 'approved');
   pass('migration preserves existing linked accounts');
-  for (const file of ['008_course_duration_hours.sql','012_live_classes.sql','015_class_attendance.sql','016_syllabus_and_attendance_reports.sql','020_permanent_student_ids.sql']) {
+  for (const file of ['008_course_duration_hours.sql','012_live_classes.sql','015_class_attendance.sql','016_syllabus_and_attendance_reports.sql','020_permanent_student_ids.sql','022_acceptance_letter_details.sql']) {
     await pool.query(fs.readFileSync(path.join(root,'migrations',file),'utf8').replace(/\bpublic\b/g,schema));
   }
   class TestPool extends pg.Pool { constructor(options) { super({ ...options, options: '-c search_path=' + schema }); managed.push(this); } }
