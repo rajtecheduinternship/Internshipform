@@ -18,6 +18,8 @@
     "test:attendance-publication:e2e": "node scripts/test-attendance-publication-e2e.cjs",
     "test:attendance-publication": "node scripts/test-attendance-publication.cjs",
     "test:student-registration:e2e": "node scripts/test-student-registration-e2e.cjs",
+    "test:student-edit": "node scripts/test-student-edit.cjs",
+    "test:student-edit-ui": "node scripts/test-student-edit-ui.cjs",
     "test:student-registration": "node scripts/test-student-registration.cjs",
     "test:attendance": "node scripts/test-attendance.cjs"
   },

@@ -12,7 +12,7 @@ for (const line of (fs.existsSync(path.join(root, '.env')) ? fs.readFileSync(pat
 function load(relative, mocks = {}) {
   const compiled = ts.transpileModule(fs.readFileSync(path.join(root, relative), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
   const mod = { exports: {} };
-  new Function('require', 'module', 'exports', compiled)((name) => name in mocks ? mocks[name] : require(name), mod, mod.exports);
+  new Function('require', 'module', 'exports', compiled)((name) => name in mocks ? mocks[name] : name === '@/lib/student-fields' ? load('lib/student-fields.ts') : require(name), mod, mod.exports);
   return mod.exports;
 }
 async function setup({ legacyProgress = false } = {}) {

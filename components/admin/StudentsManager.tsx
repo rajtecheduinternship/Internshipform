@@ -1,6 +1,8 @@
 'use client';
 
-import { useAdminDraft, useAdminNavigation } from './UnsavedChanges';
+import { useAdminNavigation } from './UnsavedChanges';
+import StudentEditor from './StudentEditor';
+import type { StudentEditableProfile } from '@/lib/student-fields';
 import StudentAttendance from './StudentAttendance';
 import ExamResults from './ExamResults';
 import LoadingState from '@/components/LoadingState';
@@ -8,7 +10,7 @@ import LoadingState from '@/components/LoadingState';
 import { useCopy, useLang } from '@/components/help/i18n';
 import { useAdminCopy } from '@/components/admin/copy';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from './api';
 import { Badge, Drawer, Empty, ErrorNote, Progress, Thumb, fmtHours, timeAgo } from '@/components/ui';
 
@@ -21,8 +23,7 @@ interface CourseOpt { id: string; title: string; student_count: number }
 interface DetailVideo { id: string; title: string; duration_seconds: number; thumbnail_url: string | null;
   progress: null | { completion_percentage: number; is_completed: boolean; total_seconds_watched: number } }
 interface Detail {
-  profile: { student_registration_id?: string | null; id: string; full_name: string; phone: string; email: string; college: string | null; roll_number: string | null; course_id: string | null; last_login_at: string | null;
-    father_name: string | null; mother_name: string | null; gender: string | null; date_of_birth: string | null; address: string | null; whatsapp_number: string | null };
+  profile: StudentEditableProfile & { id: string; full_name: string; phone: string; email: string; college: string | null; roll_number: string | null; course_id: string | null; last_login_at: string | null };
   course: null | { title: string; modules: { id: string; title: string; videos: DetailVideo[] }[] };
 }
 
@@ -184,61 +185,6 @@ function RailItem({ active, label, n, onClick }: { active: boolean; label: strin
   );
 }
 
-const EDIT_FIELDS: { key: string; label: string; type?: string; wide?: boolean }[] = [
-  { key: 'full_name', label: 'Student name' }, { key: 'father_name', label: "Father's name" }, { key: 'mother_name', label: "Mother's name" },
-  { key: 'gender', label: 'Gender' }, { key: 'date_of_birth', label: 'Date of birth', type: 'date' }, { key: 'phone', label: 'Phone (sign-in ID)', type: 'tel' },
-  { key: 'whatsapp_number', label: 'WhatsApp number', type: 'tel' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'college', label: 'College' },
-  { key: 'roll_number', label: 'Roll number' }, { key: 'address', label: 'Address', wide: true },
-];
-
-function EditStudent({ id, profile, onSaved }: { id: string; profile: Detail['profile']; onSaved: () => void }) {
-  const t = useAdminCopy();
-  const start = () => Object.fromEntries(EDIT_FIELDS.map((f) => [f.key, String((profile as unknown as Record<string, unknown>)[f.key] ?? '')]));
-  const [open, setOpen] = useState(false);
-  const [vals, setVals] = useState<Record<string, string>>(start);
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const originalValues = useRef(JSON.stringify(start()));
-  const canLeave = useAdminDraft(open && (JSON.stringify(vals) !== originalValues.current || !!password), busy);
-
-  const send = async (body: Record<string, unknown>, done: string) => {
-    setBusy(true); setMsg(null);
-    try { await api(`/api/admin/students/${id}`, 'PATCH', body); setMsg({ ok: true, text: done }); setPassword(''); if (!('password' in body) && !('reset_password' in body)) originalValues.current = JSON.stringify(vals); onSaved(); }
-    catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
-  };
-  const saveDetails = () => {
-    const original = start();
-    const changed = Object.fromEntries(Object.entries(vals).filter(([k, v]) => v !== original[k]));
-    if (!Object.keys(changed).length) { setMsg({ ok: false, text: t('Nothing has changed.') }); return; }
-    void send(changed, t('Details saved.'));
-  };
-
-  if (!open) return <button className="ui-btn ui-btn-sm" onClick={() => { const initial = start(); setVals(initial); originalValues.current = JSON.stringify(initial); setOpen(true); }}>{t('Edit student details & password')}</button>;
-  return (
-    <div className="ui-card ui-card-pad space-y-4">
-      <div className="flex items-center justify-between gap-3"><div className="ui-eyebrow">{t('Edit student')}</div><button className="ui-link" onClick={() => { if (canLeave()) setOpen(false); }}>{t('Hide')}</button></div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {EDIT_FIELDS.map((f) => <div key={f.key} className={f.wide ? 'sm:col-span-2' : ''}>
-          <label className="ui-label" htmlFor={`edit-${f.key}`}>{t(f.label)}</label>
-          <input id={`edit-${f.key}`} className="ui-field" type={f.type || 'text'} value={vals[f.key]} onChange={(e) => setVals({ ...vals, [f.key]: e.target.value })} />
-        </div>)}
-      </div>
-      <div className="ui-muted">{t('Phone and email are also updated on the original application. The student signs in with the phone number.')}</div>
-      <button className="ui-btn ui-btn-primary" disabled={busy} onClick={saveDetails}>{t('Save details')}</button>
-      <div className="space-y-2" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
-        <label className="ui-label" htmlFor="edit-password">{t('New password')}</label>
-        <input id="edit-password" className="ui-field" type="text" autoComplete="off" placeholder={t('At least 6 characters')} value={password} onChange={(e) => setPassword(e.target.value)} />
-        <div className="flex flex-wrap gap-2">
-          <button className="ui-btn ui-btn-sm" disabled={busy || password.length < 6} onClick={() => send({ password }, t('Password changed. The student was signed out everywhere.'))}>{t('Set password')}</button>
-          <button className="ui-btn ui-btn-sm" disabled={busy} onClick={() => { if (window.confirm(t('Reset the password back to the student’s roll number?'))) void send({ reset_password: true }, t('Password reset to the roll number.')); }}>{t('Reset to roll number')}</button>
-        </div>
-      </div>
-      {msg && <p role="status" className="text-sm" style={{ color: msg.ok ? 'var(--ok)' : 'var(--bad)' }}>{msg.text}</p>}
-    </div>
-  );
-}
-
 function StudentDrawer({ id, courses, onClose, onChanged }: { id: string; courses: CourseOpt[]; onClose: () => void; onChanged: () => void }) {
   const t = useAdminCopy();
   const copy = useCopy(); const { canLeave } = useAdminNavigation();
@@ -248,16 +194,9 @@ function StudentDrawer({ id, courses, onClose, onChanged }: { id: string; course
   const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState('');
   const [openMod, setOpenMod] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
 
   const reload = () => api<Detail>(`/api/admin/students/${id}`).then(setD).catch((e) => setError(e.message));
   useEffect(() => { reload(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const changeCourse = async (courseId: string) => {
-    setSaving(true);
-    try { await api(`/api/admin/students/${id}`, 'PATCH', { course_id: courseId || null }); await reload(); onChanged(); }
-    catch (e) { setError((e as Error).message); } finally { setSaving(false); }
-  };
 
   const all = d?.course?.modules.flatMap((m) => m.videos) || [];
   const done = all.filter((v) => v.progress?.is_completed).length;
@@ -274,7 +213,6 @@ function StudentDrawer({ id, courses, onClose, onChanged }: { id: string; course
         <button className="ui-btn ui-btn-sm" onClick={close}>{t("Close")}</button>
       </div>
       <div className="space-y-5 p-4 sm:p-5">
-        {saving && <LoadingState compact />}
         {error && <ErrorNote>{error}</ErrorNote>}
         {!d && !error && <LoadingState />}
         {d && (
@@ -287,19 +225,13 @@ function StudentDrawer({ id, courses, onClose, onChanged }: { id: string; course
               <Field label={t("College")} value={d.profile.college || '—'} />
               <Field label={copy('Student ID', 'छात्र आईडी')} value={d.profile.student_registration_id || '—'} />
               <Field label={t("Roll number")} value={d.profile.roll_number || '—'} />
+              <Field label={copy('University', 'विश्वविद्यालय')} value={d.profile.university_name || '—'} />
+              <Field label={copy('University registration number', 'विश्वविद्यालय पंजीकरण संख्या')} value={d.profile.university_registration_number || '—'} />
+              <Field label={t("Course")} value={d.course?.title || t('No course')} />
               <Field label={t("Last sign-in")} value={timeAgo(d.profile.last_login_at, lang)} />
             </dl>
 
-            <EditStudent key={id} id={id} profile={d.profile} onSaved={() => { void reload(); onChanged(); }} />
-
-            <div>
-              <label className="ui-label" htmlFor="stu-course">{t("Course")}</label>
-              <select disabled={saving} aria-busy={saving} id="stu-course" className="ui-field" value={d.profile.course_id || ''} onChange={(e) => changeCourse(e.target.value)}>
-                <option value="">{t("No course")}</option>
-                {courses.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
-              </select>
-              <div className="ui-muted" style={{ marginTop: 4 }}>{t("Changing the course swaps the lectures this student sees. Past progress is kept.")}</div>
-            </div>
+            <StudentEditor key={id} id={id} profile={d.profile} courses={courses} onSaved={async () => { await reload(); onChanged(); }} />
 
             </>}
             {view === 'attendance' && <StudentAttendance studentId={id} />}
