@@ -1,5 +1,7 @@
 'use client';
 
+import AcceptanceLetterDownload from '@/components/AcceptanceLetterDownload';
+
 import { BusyText } from '@/components/LoadingState';
 
 import LoadingState from '@/components/LoadingState';
@@ -62,6 +64,7 @@ export default function AccountPage() {
               <div><dt className="ui-eyebrow">{t('User ID', 'मोबाइल नंबर')}</dt><dd className="tnum">{student?.phone}</dd></div>
               <div><dt className="ui-eyebrow">{t('Email', 'ईमेल')}</dt><dd className="truncate">{student?.email}</dd></div>
             </dl>
+            <AcceptanceLetterDownload />
           </section>
 
           <section className="ui-card ui-card-pad">

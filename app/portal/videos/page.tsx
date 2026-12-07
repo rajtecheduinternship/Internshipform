@@ -1,5 +1,7 @@
 'use client';
 
+import AcceptanceLetterDownload from '@/components/AcceptanceLetterDownload';
+
 import ExamLinks from '@/components/exams/ExamLinks';
 import { useExams } from '@/hooks/useExams';
 import StudentClasses from '@/components/classes/StudentClasses';
@@ -64,6 +66,7 @@ export default function VideoLibraryPage() {
             <p>{t('A little learning today. A step closer to your future.', 'आज थोड़ा सीखें। अपने सपने की ओर एक कदम बढ़ाएँ।')}</p></div>
           <div className="heading-note"><span className="status-dot" />{t('Your space to grow', 'सीखने और आगे बढ़ने की जगह')}</div>
         </div>
+        {student && <AcceptanceLetterDownload />}
 
         {student && <StudentDocuments />}
         {student && <StudentClasses />}
