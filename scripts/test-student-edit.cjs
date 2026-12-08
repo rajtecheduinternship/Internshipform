@@ -25,7 +25,7 @@ let created = false;
   try {
     await owner.query(`CREATE SCHEMA ${schema}`); created = true;
     await pool.query(sql('schema.sql').split('-- ==================== APPLICATION APPROVAL (007)')[0]);
-    for (const file of ['007_application_approval.sql', '008_course_duration_hours.sql', '010_module_published.sql', '011_progress_identity.sql', '012_live_classes.sql', '015_class_attendance.sql', '016_syllabus_and_attendance_reports.sql', '020_permanent_student_ids.sql', '022_acceptance_letter_details.sql']) await pool.query(sql('migrations/' + file));
+    for (const file of ['007_application_approval.sql', '008_course_duration_hours.sql', '010_module_published.sql', '011_progress_identity.sql', '012_live_classes.sql', '015_class_attendance.sql', '016_syllabus_and_attendance_reports.sql', '020_permanent_student_ids.sql', '022_acceptance_letter_details.sql', '023_college_wise_classes.sql']) await pool.query(sql('migrations/' + file));
     const auth = load('lib/auth.ts'); const lms = load('lib/lms.ts'); const fields = load('lib/student-fields.ts');
     const validation = load('lib/student-edit-validation.ts'); const route = load('app/api/admin/students/[id]/route.ts');
     const courses = (await pool.query("INSERT INTO courses(title,slug,is_published) VALUES('Office skills','office',true),('Digital skills','digital',true) RETURNING id")).rows.map((row) => row.id);

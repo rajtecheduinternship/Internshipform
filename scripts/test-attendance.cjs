@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');const fs=require('node:fs');const pat
 const {setup,load}=require('./lms-test-harness.cjs');
 (async()=>{const h=await setup();try{
  const {pool,root,lms}=h;const schema=(await pool.query('SELECT current_schema() AS name')).rows[0].name;
- for(const name of ['007_application_approval.sql','012_live_classes.sql','015_class_attendance.sql','015_class_attendance.sql'])await pool.query(fs.readFileSync(path.join(root,'migrations',name),'utf8').replaceAll('SET search_path = public','SET search_path = '+schema));
+ for(const name of ['007_application_approval.sql','012_live_classes.sql','015_class_attendance.sql','015_class_attendance.sql','023_college_wise_classes.sql'])await pool.query(fs.readFileSync(path.join(root,'migrations',name),'utf8').replaceAll('SET search_path = public','SET search_path = '+schema));
  const errors=load('lib/learning-errors.ts');const mocks={...h.mocks,'@/lib/lms':lms,'@/lib/learning-errors':errors,'@/lib/attendance-policy':load('lib/attendance-policy.ts')};
  const attendance=load('lib/attendance.ts',mocks);const classes=load('lib/live-classes.ts',mocks);
  const courses=[];for(const slug of ['a','b'])courses.push((await pool.query('INSERT INTO courses(title,slug,is_published) VALUES($1,$1,true) RETURNING id',[slug])).rows[0].id);
@@ -14,7 +14,7 @@ const {setup,load}=require('./lms-test-harness.cjs');
  }
  for(let i=0;i<5;i++)students.push(await student(i,courses[i===3?1:0],i===4?'pending':'approved'));
  const mod=(await pool.query("INSERT INTO modules(title,is_published) VALUES('M',true) RETURNING id")).rows[0].id;await pool.query('INSERT INTO course_modules(course_id,module_id) VALUES($1,$2)',[courses[0],mod]);
- const now=Date.now();const raw={course_id:courses[0],module_id:mod,title:'Attendance class',meet_url:'https://meet.google.com/abc-defg-hij',starts_at:new Date(now-600000).toISOString(),ends_at:new Date(now+3600000).toISOString(),is_published:true};
+ const now=Date.now();const raw={college_name:'Test',course_id:courses[0],module_id:mod,title:'Attendance class',meet_url:'https://meet.google.com/abc-defg-hij',starts_at:new Date(now-600000).toISOString(),ends_at:new Date(now+3600000).toISOString(),is_published:true};
  const live=await classes.saveClass(raw);const future=await classes.saveClass({...raw,title:'Future',starts_at:new Date(now+7200000).toISOString(),ends_at:new Date(now+10800000).toISOString()});
  const ended=await classes.saveClass({...raw,title:'Ended',starts_at:new Date(now-7200000).toISOString(),ends_at:new Date(now-3600000).toISOString()});
  const draft=await classes.saveClass({...raw,is_published:false});const cancelled=await classes.saveClass({...raw,is_cancelled:true});

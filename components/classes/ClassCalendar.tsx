@@ -29,7 +29,7 @@ export default function ClassCalendar({ classes, now, admin = false, onEdit, onA
     <h3 className="font-semibold">{day} · IST</h3>
     {!selected.length && <p>{t('No classes scheduled for this day.', 'इस दिन कोई कक्षा तय नहीं है।')}</p>}
     {(admin ? groupClasses(selected) : selected.map((c) => [c])).map((g) => g.length > 1 ? <ClassGroupCard key={g[0].id} items={g} now={now} onEdit={onEdit} onAttendance={onAttendance} /> : g.map((c) => <article key={c.id} className="ui-card ui-card-pad space-y-2">
-      <h3 className="ui-h2">{c.title}</h3>{admin && <p>{!c.is_published ? t('Draft · not visible to students', 'ड्राफ्ट · छात्रों को नहीं दिखता') : t('Published', 'प्रकाशित')}</p>}<p className="ui-muted">{c.course_title}{c.module_title ? ` · ${c.module_title}` : ''}</p>
+      <h3 className="ui-h2">{c.title}</h3>{c.college_name ? <p className="font-semibold">{c.college_name}</p> : admin ? <p>{t('Legacy · all colleges', 'पुरानी · सभी कॉलेज')}</p> : null}{admin && <p>{!c.is_published ? t('Draft · not visible to students', 'ड्राफ्ट · छात्रों को नहीं दिखता') : t('Published', 'प्रकाशित')}</p>}<p className="ui-muted">{c.course_title}{c.module_title ? ` · ${c.module_title}` : ''}</p>
       <p>{classTime(c.starts_at)} – {classTime(c.ends_at)} IST</p><p className="whitespace-pre-wrap">{c.description}</p>
       {onAttendance && <button className="ui-btn ui-btn-primary" onClick={() => onAttendance(c)}>{t('Attendance', 'उपस्थिति')}</button>}
       {onEdit && <button className="ui-btn" onClick={() => onEdit(c)}>{t('Edit / publish', 'बदलें / प्रकाशित करें')}</button>}
