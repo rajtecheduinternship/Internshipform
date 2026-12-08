@@ -6,11 +6,11 @@ import { classDay, classTime } from '@/lib/class-calendar';
 import type { LiveClass } from '@/lib/live-classes';
 import ClassGroupCard, { groupClasses } from './ClassGroup';
 
-export default function ClassCalendar({ classes, now, admin = false, onEdit, onAttendance }: { classes: LiveClass[]; now: number; admin?: boolean; onEdit?: (c: LiveClass) => void; onAttendance?: (c: LiveClass) => void }) {
+export default function ClassCalendar({ classes, now, admin = false, initialDay, onEdit, onAttendance }: { classes: LiveClass[]; now: number; admin?: boolean; initialDay?: string; onEdit?: (c: LiveClass) => void; onAttendance?: (c: LiveClass) => void }) {
   const t = useCopy();
   const today = classDay(new Date(now));
-  const [month, setMonth] = useState(today.slice(0, 7));
-  const [day, setDay] = useState(today);
+  const [month, setMonth] = useState((initialDay || today).slice(0, 7));
+  const [day, setDay] = useState(initialDay || today);
   const [year, mon] = month.split('-').map(Number);
   const days = new Date(Date.UTC(year, mon, 0)).getUTCDate();
   const offset = new Date(Date.UTC(year, mon - 1, 1)).getUTCDay();

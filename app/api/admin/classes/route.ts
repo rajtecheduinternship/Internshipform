@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
-import { classColleges, listClasses, saveClass, saveClassForAllCourses } from '@/lib/live-classes';
+import { classColleges, listClasses, saveClassForColleges, saveClassForAllCourses } from '@/lib/live-classes';
 import { learningErrorResponse } from '@/lib/learning-errors';
 export async function GET(req: NextRequest) {
   const denied = requireAdmin(req); if (denied) return denied;
@@ -14,7 +14,8 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     if (body && body.scope === 'all') { const classes = await saveClassForAllCourses(body); return NextResponse.json({ classes, class: classes[0] }, { status: 201 }); }
-    return NextResponse.json({ class: await saveClass(body) }, { status: 201 });
+    const classes = await saveClassForColleges(body);
+    return NextResponse.json({ classes, class: classes[0] }, { status: 201 });
   }
   catch (e) { return learningErrorResponse(e); }
 }

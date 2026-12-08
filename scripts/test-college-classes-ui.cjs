@@ -24,7 +24,7 @@ const today = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'num
           if(fail)return route.fulfill({status:409,json:{error:'Please retry this class save.'}});
           const id=p.split('/')[4];
           if(id)items=items.map((x)=>x.id===id?{...x,...body}:x);
-          else items.push({...body,id:uuid(50+writes.length),course_id:body.course_id||courses[0].id,course_title:courses[0].title,module_title:null});
+          else for (const college_name of body.college_names || [body.college_name]) for (const course of body.scope === 'all' ? courses : courses.filter((course) => course.id === body.course_id)) items.push({...body,college_name,id:uuid(50+items.length),course_id:course.id,course_title:course.title,module_title:null});
           data={success:true};
         } else if(p==='/api/admin/courses')data={courses};
         else if(p==='/api/admin/modules')data={modules:[]};
@@ -59,13 +59,13 @@ const today = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'num
       await filter.selectOption(''); await page.getByRole('button',{name:'Schedule class',exact:true}).click(); dialog=page.getByRole('dialog');
       const college=dialog.getByLabel('College',{exact:true}); assert.equal(await college.inputValue(),''); assert(await college.getAttribute('required')!==null);
       await college.selectOption(colleges[0]);
-      await dialog.getByLabel('All courses in this college',{exact:true}).check();
+      await dialog.getByLabel('All courses in selected colleges',{exact:true}).check();
       assert.equal(await dialog.getByLabel('Course',{exact:true}).count(),0);
       await dialog.getByLabel('Class title',{exact:true}).fill('College A all-course class');
       await dialog.getByLabel('Google Meet URL',{exact:true}).fill('https://meet.google.com/abc-defg-hij');
       await dialog.getByLabel('Starts (IST)',{exact:true}).fill(today+'T16:00');
       await dialog.getByLabel('Ends (IST)',{exact:true}).fill(today+'T17:00');
-      await dialog.getByLabel('Published to enrolled students in this college',{exact:true}).check();
+      await dialog.getByLabel('Published to enrolled students in selected colleges',{exact:true}).check();
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'editor fits viewport');
       await dialog.getByRole('button',{name:'Save class',exact:true}).click(); await dialog.waitFor({state:'hidden'});
       assert.equal(writes.at(-1).scope,'all'); assert.equal(writes.at(-1).college_name,colleges[0]);
@@ -75,12 +75,42 @@ const today = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'num
       await page.getByRole('button',{name:'Schedule class',exact:true}).click(); dialog=page.getByRole('dialog');
       assert.equal(await dialog.getByLabel('College',{exact:true}).inputValue(),colleges[0],'new schedule inherits the active college');
       await dialog.getByRole('button',{name:'Close',exact:true}).click();
-      await page.getByLabel('Course filter',{exact:true}).selectOption(courses[1].id); assert.equal(await page.locator('article').count(),0,'college and course filters combine');
+      await page.getByLabel('Course filter',{exact:true}).selectOption(courses[1].id); assert.equal(await page.locator('article').count(),1,'college and course filters include the matching all-course occurrence');
       await page.getByLabel('Course filter',{exact:true}).selectOption('');
+      // A second college can save the same slot without being hidden by the first college's filter.
+      await page.getByRole('button',{name:'Schedule class',exact:true}).click(); dialog=page.getByRole('dialog');
+      await dialog.getByLabel('College',{exact:true}).selectOption(colleges[1]);
+      await dialog.getByLabel('Course',{exact:true}).selectOption(courses[0].id);
+      await dialog.getByLabel('Class title',{exact:true}).fill('College B simultaneous class');
+      await dialog.getByLabel('Google Meet URL',{exact:true}).fill('https://meet.google.com/xyz-abcd-efg?authuser=1');
+      await dialog.getByLabel('Starts (IST)',{exact:true}).fill(today+'T16:00');
+      await dialog.getByLabel('Ends (IST)',{exact:true}).fill(today+'T17:00');
+      await dialog.getByRole('button',{name:'Save class',exact:true}).click(); await dialog.waitFor({state:'hidden'});
+      assert.equal(await filter.inputValue(),colleges[1],'save switches to the actual saved college, not the old filter');
+      await page.getByRole('heading',{name:'College B simultaneous class',exact:true}).waitFor();
+      // Select two colleges once, creating independent same-time classes next month.
+      const future=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(Date.now()+45*86400000));
+      await page.getByLabel('Class status',{exact:true}).selectOption('published');
+      await page.getByRole('button',{name:'Schedule class',exact:true}).click(); dialog=page.getByRole('dialog');
+      await dialog.getByRole('checkbox',{name:colleges[0],exact:true}).check();
+      await dialog.getByLabel('Course',{exact:true}).selectOption(courses[0].id);
+      await dialog.getByLabel('Class title',{exact:true}).fill('Both colleges same-time batch');
+      await dialog.getByLabel('Google Meet URL',{exact:true}).fill('https://meet.google.com/abc-defg-hij');
+      await dialog.getByLabel('Starts (IST)',{exact:true}).fill(future+'T16:00');
+      await dialog.getByLabel('Ends (IST)',{exact:true}).fill(future+'T17:00');
+      await dialog.getByRole('button',{name:'Save class',exact:true}).click(); await dialog.waitFor({state:'hidden'});
+      assert.deepEqual(writes.at(-1).college_names,[colleges[1],colleges[0]]);
+      assert.equal(await filter.inputValue(),'','batch shows all selected colleges');
+      assert.equal(await page.getByLabel('Class status',{exact:true}).inputValue(),'all','draft is not hidden by the old published filter');
+      assert.equal(await page.getByLabel('Month (India time)',{exact:true}).inputValue(),future.slice(0,7),'calendar focuses the saved month');
+      assert.equal(await page.getByRole('heading',{name:'Both colleges same-time batch',exact:true}).count(),2);
+      await page.getByRole('button',{name:future+': 2 classes',exact:true}).waitFor();
+      for(const college of colleges){await filter.selectOption(college);assert.equal(await page.getByRole('heading',{name:'Both colleges same-time batch',exact:true}).count(),1);}
+      await filter.selectOption('');
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'calendar fits viewport');
       if(process.env.SCREENSHOT_DIR){fs.mkdirSync(process.env.SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:`${process.env.SCREENSHOT_DIR}/college-classes-${width}.png`,fullPage:true});}
       assert.deepEqual(errors,[]); await page.close();
-      console.log(`PASS college classes UI ${width}px: required college, scoped all-course save, list/calendar counts and grouping, edit/retry/persistence, legacy label, inherited selection, combined filters, no overflow`);
+      console.log(`PASS college classes UI ${width}px: required college, scoped all-course save, list/calendar counts and grouping, edit/retry/persistence, legacy label, inherited selection, combined filters, simultaneous cross-college saves, atomic batch UI and saved-date focus, no overflow`);
     }
   } finally {await browser.close();}
 })().catch((e)=>{console.error(e);process.exitCode=1;});
