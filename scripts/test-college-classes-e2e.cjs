@@ -65,15 +65,51 @@ const delay=(ms)=>new Promise((r)=>setTimeout(r,ms));
     const page=await admin.newPage();await page.goto(base+'/admin?section=classes');
     await page.getByRole('heading',{name:'Class calendar',exact:true}).waitFor();await page.getByLabel('College filter',{exact:true}).selectOption('Test College');
     await page.getByRole('button',{name:'Schedule class',exact:true}).click();const dialog=page.getByRole('dialog');assert.equal(await dialog.getByLabel('College',{exact:true}).inputValue(),'Test College');
-    await dialog.getByLabel('All courses in this college',{exact:true}).check();await dialog.getByLabel('Class title',{exact:true}).fill('Real all-course college class');
+    await dialog.getByLabel('All courses in selected colleges',{exact:true}).check();await dialog.getByLabel('Class title',{exact:true}).fill('Real all-course college class');
     await dialog.getByLabel('Google Meet URL',{exact:true}).fill(raw.meet_url);
     const inputDate=load('lib/class-calendar.ts').classInput;await dialog.getByLabel('Starts (IST)',{exact:true}).fill(inputDate(raw.starts_at));await dialog.getByLabel('Ends (IST)',{exact:true}).fill(inputDate(raw.ends_at));
-    await dialog.getByLabel('Published to enrolled students in this college',{exact:true}).check();
+    await dialog.getByLabel('Published to enrolled students in selected colleges',{exact:true}).check();
     await dialog.getByRole('button',{name:'Save class',exact:true}).click();await dialog.waitFor({state:'hidden'});
     const persisted=(await pool.query('SELECT * FROM live_classes WHERE title=$1',['Real all-course college class'])).rows;assert.equal(persisted.length,2);assert(persisted.every((c)=>c.college_name==='Test College'));
     assert.equal((await json(b,'/api/portal/classes')).classes.length,0);assert.equal((await json(otherCourse,'/api/portal/classes')).classes.length,1);
     await page.reload();await page.getByLabel('College filter',{exact:true}).selectOption('Test College');await page.getByRole('button',{name:'Class list',exact:true}).click();assert.equal(await page.locator('article').count(),2);
-    console.log('PASS REAL college E2E: production build; signed student/admin logins; required college; live current-application audience; same-course cross-college list/join/request/roster/bulk denials; recorded Join popup; admin approval and student display; history; immutable audience; real admin all-course scheduling form; saved database rows and reload. No production data used.');
+    // The real form can schedule both colleges in the same future time slot in one action.
+    const future=load('lib/class-calendar.ts').classDay(new Date(Date.now()+45*86400000));
+    await page.getByRole('button',{name:'Calendar',exact:true}).click();
+    await page.getByLabel('Class status',{exact:true}).selectOption('draft');
+    await page.getByRole('button',{name:'Schedule class',exact:true}).click();
+    const batchDialog=page.getByRole('dialog');
+    await batchDialog.getByRole('checkbox',{name:'Other College',exact:true}).check();
+    await batchDialog.getByLabel('Course',{exact:true}).selectOption(courses[0]);
+    await batchDialog.getByLabel('Class title',{exact:true}).fill('Real simultaneous college batch');
+    await batchDialog.getByLabel('Google Meet URL',{exact:true}).fill('https://meet.google.com/meet/xyz-abcd-efg?authuser=1');
+    await batchDialog.getByLabel('Starts (IST)',{exact:true}).fill(future+'T14:00');
+    await batchDialog.getByLabel('Ends (IST)',{exact:true}).fill(future+'T15:00');
+    await batchDialog.getByLabel('Published to enrolled students in selected colleges',{exact:true}).check();
+    await batchDialog.getByRole('button',{name:'Save class',exact:true}).click();await batchDialog.waitFor({state:'hidden'});
+    assert.equal(await page.getByLabel('College filter',{exact:true}).inputValue(),'');
+    assert.equal(await page.getByLabel('Class status',{exact:true}).inputValue(),'all');
+    assert.equal(await page.getByLabel('Month (India time)',{exact:true}).inputValue(),future.slice(0,7));
+    assert.equal(await page.getByRole('heading',{name:'Real simultaneous college batch',exact:true}).count(),2,'two colleges visible as independent same-time classes');
+    await page.getByRole('button',{name:future+': 2 classes',exact:true}).waitFor();
+    const parallel=(await pool.query('SELECT * FROM live_classes WHERE title=$1',['Real simultaneous college batch'])).rows;
+    assert.equal(parallel.length,2);assert.equal(new Set(parallel.map(c=>c.id)).size,2);assert.equal(+parallel[0].starts_at,+parallel[1].starts_at);assert.equal(+parallel[0].ends_at,+parallel[1].ends_at);
+    assert(parallel.every(c=>c.meet_url==='https://meet.google.com/xyz-abcd-efg'));
+    for(const [ctx,college]of [[a,'Test College'],[b,'Other College']]){
+      const visible=(await json(ctx,'/api/portal/classes')).classes.filter(c=>c.title==='Real simultaneous college batch');
+      assert.equal(visible.length,1);assert.equal(visible[0].college_name,college);
+      await page.getByLabel('College filter',{exact:true}).selectOption(college);assert.equal(await page.getByRole('heading',{name:'Real simultaneous college batch',exact:true}).count(),1);
+    }
+    await page.reload();await page.getByRole('button',{name:'Class list',exact:true}).click();
+    assert.equal(await page.getByRole('heading',{name:'Real simultaneous college batch',exact:true}).count(),2,'both persist after reload');
+    const concurrent=await Promise.all(['Test College','Other College'].map((college_name)=>json(admin,'/api/admin/classes','POST',{...raw,college_name,title:'Concurrent HTTP same-time class'},201)));
+    assert.notEqual(concurrent[0].class.id,concurrent[1].class.id);
+    assert.equal(+new Date(concurrent[0].class.starts_at),+new Date(concurrent[1].class.starts_at));
+    assert.equal(+new Date(concurrent[0].class.ends_at),+new Date(concurrent[1].class.ends_at));
+    for(const [ctx,college]of [[a,'Test College'],[b,'Other College']]){
+      const own=(await json(ctx,'/api/portal/classes')).classes.filter(c=>c.title==='Concurrent HTTP same-time class');assert.equal(own.length,1);assert.equal(own[0].college_name,college);
+    }
+    console.log('PASS REAL college E2E: production build; signed student/admin logins; required college; live current-application audience; same-course cross-college list/join/request/roster/bulk denials; recorded Join popup; admin approval and student display; history; immutable audience; real admin all-course scheduling form; saved database rows and reload; real two-college same-slot batch with canonical copied Meet URL, filter switching and future-calendar focus; concurrent HTTP saves at identical times. No production data used.');
   }catch(e){console.error('Isolated server diagnostics:',logs.replace(/postgres(?:ql)?:\/\/[^\s]+/g,'[redacted database URL]'));throw e;}
   finally{if(browser)await browser.close();if(server){server.kill('SIGTERM');await new Promise((resolve)=>{if(server.exitCode!==null)return resolve();server.once('exit',resolve);setTimeout(()=>{server.kill('SIGKILL');resolve();},5000).unref();});}await h.cleanup();}
 })().catch((e)=>{console.error(e);process.exitCode=1;});

@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test:completion": "node scripts/test-completion.cjs",
+    "test:classes:parallel": "node scripts/test-parallel-college-classes.cjs",
     "test:classes:colleges": "node scripts/test-college-classes.cjs",
     "test:classes:colleges-e2e": "node scripts/test-college-classes-e2e.cjs",
     "test:classes:colleges-ui": "node scripts/test-college-classes-ui.cjs",
