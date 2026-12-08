@@ -38,6 +38,7 @@ const suffix = (id) => BigInt(id.split('/').at(-1));
   await owner.query(`CREATE SCHEMA ${schema}`);
   try {
     await pool.query(sql('schema.sql').split('-- ==================== PERMANENT STUDENT IDS (020)')[0]);
+    await pool.query(sql('migrations/023_college_wise_classes.sql'));
     const course = async (title) => (await pool.query('INSERT INTO courses(title,slug,is_published) VALUES($1,$1,true) RETURNING id',[title])).rows[0].id;
     const c1 = await course('one'), c2 = await course('two'), c3 = await course('no-classes');
     const oldest = await application({ status:'approved',course:c1,created:'2025-01-01' });

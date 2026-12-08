@@ -33,7 +33,7 @@ export default function StudentClasses({ calendar = false }: { calendar?: boolea
       <h2 className="ui-h2">{t('Notice board · Online classes', 'सूचना पट्ट · ऑनलाइन कक्षाएँ')}</h2>
       {!upcoming.length && <p>{t('No upcoming online classes. Check back for your next class.', 'अभी कोई आगामी ऑनलाइन कक्षा नहीं है। अगली कक्षा के लिए फिर देखें।')}</p>}
       {upcoming.slice(0, calendar ? 20 : 3).map((c) => <div key={c.id} className="border-t pt-3 space-y-1">
-        <strong>{c.title}</strong><p>{classTime(c.starts_at)} IST{c.module_title ? ` · ${c.module_title}` : ''}</p>
+        <strong>{c.title}</strong>{c.college_name && <p className="font-semibold">{c.college_name}</p>}<p>{classTime(c.starts_at)} IST{c.module_title ? ` · ${c.module_title}` : ''}</p>
         {+new Date(c.starts_at) <= now ? <><p>Student, your online class is live on Google Meet. Join now.</p><p lang="hi">छात्र, आपकी ऑनलाइन कक्षा Google Meet पर चल रही है। अभी जुड़ें।</p></> : <><p>You have an upcoming Google Meet class. Sign in and join at the scheduled time.</p><p lang="hi">आपकी Google Meet कक्षा आने वाली है। निर्धारित समय पर लॉगिन करके जुड़ें।</p></>}
         <JoinClass item={c} now={now} />
       </div>)}

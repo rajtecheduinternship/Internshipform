@@ -14,7 +14,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r,ms));
   try {
     const { pool, root } = h;
     const schema = (await pool.query('SELECT current_schema() AS name')).rows[0].name;
-    for (const file of ['003_news_ticker.sql','007_application_approval.sql','012_live_classes.sql','013_examinations.sql','014_exam_result_publication.sql','015_class_attendance.sql']) {
+    for (const file of ['003_news_ticker.sql','007_application_approval.sql','012_live_classes.sql','013_examinations.sql','014_exam_result_publication.sql','015_class_attendance.sql','023_college_wise_classes.sql']) {
       await pool.query(fs.readFileSync(path.join(root,'migrations',file),'utf8').replaceAll('SET search_path = public', `SET search_path = ${schema}`));
     }
     const auth = load('lib/auth.ts',{ '@/lib/db':{ db:{} } });
@@ -79,7 +79,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r,ms));
     await json(other,attemptUrl,'POST',{},404);
     await json(student,'/api/tracking/heartbeat','POST',{video_id:video.id,watched_intervals:[[0,20]],last_watched_position:20});
     assert.equal((await json(student,'/api/courses')).courses[0].completion.is_completed,true);
-    const classRaw={course_id:courses[0],module_id:mod.id,title:'E2E class',description:'Synthetic class',meet_url:'https://meet.google.com/abc-defg-hij',starts_at:new Date(Date.now()-60000).toISOString(),ends_at:new Date(Date.now()+3600000).toISOString(),is_published:false};
+    const classRaw={college_name:'Test',course_id:courses[0],module_id:mod.id,title:'E2E class',description:'Synthetic class',meet_url:'https://meet.google.com/abc-defg-hij',starts_at:new Date(Date.now()-60000).toISOString(),ends_at:new Date(Date.now()+3600000).toISOString(),is_published:false};
     const live=(await json(admin,'/api/admin/classes','POST',classRaw,201)).class;
     assert.equal((await json(student,'/api/portal/classes')).classes.length,0);
     await json(admin,`/api/admin/classes/${live.id}`,'PATCH',{...classRaw,is_published:true});

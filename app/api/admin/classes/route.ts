@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
-import { listClasses, saveClass, saveClassForAllCourses } from '@/lib/live-classes';
+import { classColleges, listClasses, saveClass, saveClassForAllCourses } from '@/lib/live-classes';
 import { learningErrorResponse } from '@/lib/learning-errors';
 export async function GET(req: NextRequest) {
   const denied = requireAdmin(req); if (denied) return denied;
-  try { return NextResponse.json({ classes: await listClasses() }, { headers: { 'Cache-Control': 'no-store' } }); }
+  try {
+    const [classes, colleges] = await Promise.all([listClasses(), classColleges()]);
+    return NextResponse.json({ classes, colleges }, { headers: { 'Cache-Control': 'no-store' } }); }
   catch (e) { return learningErrorResponse(e); }
 }
 export async function POST(req: NextRequest) {

@@ -80,6 +80,7 @@ export async function classDateRange(courseId: unknown, college?: unknown) {
   const filter = attendanceReportScope(courseId, college);
   const r = (await getPgPool().query(`SELECT MIN(${ISTDATE})::text AS first, MAX(${ISTDATE})::text AS last, COUNT(DISTINCT ${ISTDATE})::int AS days
     FROM live_classes lc WHERE ($1::uuid IS NULL OR lc.course_id=$1) AND lc.is_published AND NOT lc.is_cancelled AND lc.starts_at<=clock_timestamp()
+    AND ($2::text IS NULL OR lc.college_name IS NULL OR lc.college_name=$2)
     AND ($2::text IS NULL OR EXISTS(SELECT 1 FROM profiles p JOIN internship_applications ap ON ap.id=p.application_id
       WHERE p.course_id=lc.course_id AND p.role='student' AND ap.approval_status='approved' AND btrim(ap.college_name)=$2))`, [filter.course, filter.college])).rows[0];
   return { first: r.first as string | null, last: r.last as string | null, days: r.days as number };
@@ -118,8 +119,8 @@ export async function generateReports(courseId: unknown, startDate: unknown, end
     await db.query('BEGIN');
     const course = (await db.query('SELECT title, duration_hours FROM courses WHERE id=$1', [courseId])).rows[0];
     if (!course) throw new LearningError('Course not found.', 404);
-    const classes = (await db.query(`SELECT lc.id, ${ISTDATE}::text AS date FROM live_classes lc
-      WHERE lc.course_id=$1 AND lc.is_published AND NOT lc.is_cancelled AND lc.starts_at<=clock_timestamp() AND ${ISTDATE} BETWEEN $2::date AND $3::date`, [courseId, start, end])).rows as { id: string; date: string }[];
+    const classes = (await db.query(`SELECT lc.id, lc.college_name, ${ISTDATE}::text AS date FROM live_classes lc
+      WHERE lc.course_id=$1 AND lc.is_published AND NOT lc.is_cancelled AND lc.starts_at<=clock_timestamp() AND ${ISTDATE} BETWEEN $2::date AND $3::date`, [courseId, start, end])).rows as { id: string; college_name: string | null; date: string }[];
     if (!classes.length) throw new LearningError('No published classes took place in this date range, so there is nothing to put on a sheet.', 409);
     const students = (await db.query(`SELECT p.id, p.full_name, ap.student_registration_id, ap.gender, ap.university_registration_number AS reg, ap.university_roll_number AS roll, ap.college_name AS college, ap.university_name AS university
       FROM profiles p JOIN internship_applications ap ON ap.id=p.application_id
@@ -133,8 +134,13 @@ export async function generateReports(courseId: unknown, startDate: unknown, end
       [classes.map((c) => c.id), todo.map((s) => s.id)])).rows as { class_id: string; student_id: string; status: string }[];
     const markOf = new Map(marks.map((m) => [`${m.class_id}:${m.student_id}`, m.status === 'present' ? 'present' : m.status === 'absent' ? 'absent' : 'unmarked'] as [string, ClassMark]));
     let generated = 0;
+    let withoutClasses = 0;
+    const includedDates = new Set<string>();
     for (const s of todo) {
-      const sheet = buildSheet(classes.map((c) => ({ date: c.date, mark: markOf.get(`${c.id}:${s.id}`) || 'unmarked' })));
+      const applicableClasses = classes.filter((c) => c.college_name === null || c.college_name === (s.college || '').trim());
+      if (!applicableClasses.length) { withoutClasses++; continue; }
+      applicableClasses.forEach((c) => includedDates.add(c.date));
+      const sheet = buildSheet(applicableClasses.map((c) => ({ date: c.date, mark: markOf.get(`${c.id}:${s.id}`) || 'unmarked' })));
       const details: ReportDetails = {
         student_name: s.full_name, gender: s.gender || '', registration_number: (s.reg || '').trim(), roll_number: (s.roll || '').trim(),
         college: (s.college || '').trim(), university: (s.university || '').trim(), hours: course.duration_hours || 90, course_title: course.title, ...sheet,
@@ -149,8 +155,9 @@ export async function generateReports(courseId: unknown, startDate: unknown, end
           details=EXCLUDED.details,is_published=false,published_at=NULL,generated_at=clock_timestamp() WHERE NOT attendance_reports.is_published`, [s.id, courseId, refNo, start, end, MIN_PERCENT, JSON.stringify(details)]);
       generated += saved.rowCount || 0;
     }
+    if (withoutClasses === todo.length) throw new LearningError('No published classes took place for the selected students’ college in this date range.', 409);
     await db.query('COMMIT');
-    return { generated, kept: kept + todo.length - generated, class_days: new Set(classes.map((c) => c.date)).size, skipped: [] };
+    return { generated, kept: kept + todo.length - generated - withoutClasses, class_days: includedDates.size, skipped: withoutClasses ? [`${withoutClasses} student(s) have no classes scheduled for their college in this date range.`] : [] };
   } catch (e) { await db.query('ROLLBACK'); throw e; } finally { db.release(); }
 }
 
