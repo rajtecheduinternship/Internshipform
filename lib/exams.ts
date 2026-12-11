@@ -7,7 +7,7 @@ import { BankQuestion, validateExam, validateQuestion } from '@/lib/exam-validat
 
 export type Questions = Pick<BankQuestion, 'id' | 'prompt' | 'options' | 'answer_index'>[];
 export interface ExamSummary {
-  id: string; title: string; course_id?: string; course_ids?: string[]; module_id: string; module_title: string;
+  id: string; title: string; college_name: string | null; course_id?: string; course_ids?: string[]; module_id: string; module_title: string;
   duration_minutes: number; pass_percent: number; requires_module_completion: boolean;
   opens_at: string | null; closes_at: string | null; is_published: boolean; published_at: string | null;
   question_ids: string[]; eligible?: boolean;
@@ -80,10 +80,22 @@ export async function deleteBankQuestion(bankId: unknown, id: unknown) {
   const r = await getPgPool().query('DELETE FROM question_bank WHERE bank_id=$1 AND id=$2', [bankId, id]);
   if (!r.rowCount) throw new LearningError('Question not found.', 404);
 }
+/** Colleges come from applications or previously scheduled exams, never arbitrary input. */
+export async function examColleges(): Promise<string[]> {
+  return (await getPgPool().query(`SELECT college FROM (
+    SELECT DISTINCT btrim(college_name) AS college FROM internship_applications
+    UNION SELECT college_name FROM exams WHERE college_name IS NOT NULL
+  ) colleges WHERE college<>'' ORDER BY college`)).rows.map((r: { college: string }) => r.college);
+}
+async function requireExamCollege(db: PoolClient, college: string) {
+  if (!(await db.query(`SELECT 1 FROM internship_applications WHERE btrim(college_name)=$1
+    UNION ALL SELECT 1 FROM exams WHERE college_name=$1 LIMIT 1`, [college])).rowCount) throw new LearningError('Choose a college from the list.');
+}
 export async function saveExam(raw: Record<string, unknown>, id?: string) {
   const d = validateExam(raw);
   if (id && !isUuid(id)) throw new LearningError('Exam not found.', 404);
   return inTransaction(async (db) => {
+    await requireExamCollege(db, d.college_name);
     await validateScope(db, d.course_ids, d.module_id);
     if (id) {
       const prev = (await db.query('SELECT published_at FROM exams WHERE id=$1 FOR UPDATE', [id])).rows[0];
@@ -92,9 +104,9 @@ export async function saveExam(raw: Record<string, unknown>, id?: string) {
     }
     const bank = await db.query('SELECT id FROM question_bank WHERE id=ANY($1::uuid[])', [d.question_ids]);
     if (bank.rowCount !== d.question_ids.length) throw new LearningError('Some selected questions no longer exist.');
-    const values = [d.module_id, d.title, d.duration_minutes, d.pass_percent, d.requires_module_completion, d.opens_at, d.closes_at, d.question_ids];
-    const r = id ? await db.query('UPDATE exams SET module_id=$1,title=$2,duration_minutes=$3,pass_percent=$4,requires_module_completion=$5,opens_at=$6,closes_at=$7,question_ids=$8 WHERE id=$9 RETURNING id', [...values, id])
-      : await db.query('INSERT INTO exams(module_id,title,duration_minutes,pass_percent,requires_module_completion,opens_at,closes_at,question_ids) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id', values);
+    const values = [d.module_id, d.title, d.duration_minutes, d.pass_percent, d.requires_module_completion, d.opens_at, d.closes_at, d.question_ids, d.college_name];
+    const r = id ? await db.query('UPDATE exams SET module_id=$1,title=$2,duration_minutes=$3,pass_percent=$4,requires_module_completion=$5,opens_at=$6,closes_at=$7,question_ids=$8,college_name=$9 WHERE id=$10 RETURNING id', [...values, id])
+      : await db.query('INSERT INTO exams(module_id,title,duration_minutes,pass_percent,requires_module_completion,opens_at,closes_at,question_ids,college_name) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id', values);
     const examId = r.rows[0].id as string;
     await db.query('DELETE FROM exam_courses WHERE exam_id=$1', [examId]);
     await db.query('INSERT INTO exam_courses(exam_id,course_id) SELECT $1, UNNEST($2::uuid[])', [examId, d.course_ids]);
@@ -106,6 +118,10 @@ export async function publishExam(id: string, published: boolean) {
   return inTransaction(async (db) => {
     const exam = (await db.query('SELECT * FROM exams WHERE id=$1 FOR UPDATE', [id])).rows[0];
     if (!exam) throw new LearningError('Exam not found.', 404);
+    if (published) {
+      if (!exam.college_name) throw new LearningError('Assign a college before publishing. For a locked legacy exam, schedule a college-specific copy.');
+      await requireExamCollege(db, exam.college_name);
+    }
     let questions = exam.questions;
     if (published && !exam.published_at) {
       const scope = await db.query('SELECT 1 FROM exam_courses ec JOIN courses c ON c.id=ec.course_id JOIN modules m ON m.id=$2 WHERE ec.exam_id=$1 AND c.is_published AND m.is_published LIMIT 1', [exam.id, exam.module_id]);
@@ -122,11 +138,16 @@ export async function publishExam(id: string, published: boolean) {
 // Same publication/enrollment predicate for listing, start, resume, save and submit.
 const visible = `e.is_published AND c.is_published AND m.is_published
   AND (m.is_mandatory OR EXISTS (SELECT 1 FROM course_modules cm WHERE cm.course_id=c.id AND cm.module_id=e.module_id))`;
+// Always re-read the current approved application and course; never trust request college fields.
+// This must wrap BOTH the normal publication branch and the historical-result branch.
+const examAudience = `EXISTS (SELECT 1 FROM profiles ep JOIN internship_applications ap ON ap.id=ep.application_id
+  WHERE ep.id=$2 AND ep.role='student' AND ep.course_id=c.id AND ap.approval_status='approved'
+    AND e.college_name=btrim(ap.college_name))`;
 export async function studentExams(courseId: string | null | undefined, studentId: string) {
-  if (!isUuid(courseId)) return [];
+  if (!isUuid(courseId) || !isUuid(studentId)) return [];
   return inTransaction(async (db) => {
     await finalizeExpired(db, undefined, studentId);
-    return (await db.query(`SELECT e.id,e.title,c.id AS course_id,e.module_id,m.title AS module_title,e.duration_minutes,e.pass_percent,
+    return (await db.query(`SELECT e.id,e.title,e.college_name,c.id AS course_id,e.module_id,m.title AS module_title,e.duration_minutes,e.pass_percent,
       e.requires_module_completion,e.opens_at,e.closes_at,e.is_published, true AS eligible,
       CASE WHEN a.id IS NULL THEN 'not_started' WHEN a.submitted_at IS NULL THEN 'in_progress' ELSE 'submitted' END AS attempt_status,
       a.result_published_at,
@@ -134,11 +155,11 @@ export async function studentExams(courseId: string | null | undefined, studentI
       CASE WHEN a.result_published_at IS NOT NULL THEN a.passed END AS passed
       FROM exams e JOIN exam_courses ec ON ec.exam_id=e.id AND ec.course_id=$1 JOIN courses c ON c.id=ec.course_id JOIN modules m ON m.id=e.module_id
       LEFT JOIN exam_attempts a ON a.exam_id=e.id AND a.student_id=$2
-      WHERE (${visible}) OR (c.is_published AND a.result_published_at IS NOT NULL) ORDER BY e.created_at DESC`, [courseId, studentId])).rows as ExamSummary[];
+      WHERE (${examAudience}) AND ((${visible}) OR (c.is_published AND a.result_published_at IS NOT NULL)) ORDER BY e.created_at DESC`, [courseId, studentId])).rows as ExamSummary[];
   });
 }
 export async function adminExams() {
-  return (await getPgPool().query(`SELECT e.id,e.title,ARRAY(SELECT course_id FROM exam_courses WHERE exam_id=e.id) AS course_ids,e.module_id,m.title AS module_title,e.duration_minutes,e.pass_percent,
+  return (await getPgPool().query(`SELECT e.id,e.title,e.college_name,ARRAY(SELECT course_id FROM exam_courses WHERE exam_id=e.id) AS course_ids,e.module_id,m.title AS module_title,e.duration_minutes,e.pass_percent,
     e.requires_module_completion,e.opens_at,e.closes_at,e.is_published,e.published_at,e.question_ids
     FROM exams e JOIN modules m ON m.id=e.module_id ORDER BY e.created_at DESC`)).rows as ExamSummary[];
 }
@@ -166,7 +187,7 @@ export async function attemptExam(args: { examId: string; courseId: string | nul
   return inTransaction(async (db) => {
     const exam = (await db.query(`SELECT e.*, true AS eligible
       FROM exams e JOIN exam_courses ec ON ec.exam_id=e.id AND ec.course_id=$1 JOIN courses c ON c.id=ec.course_id JOIN modules m ON m.id=e.module_id
-      WHERE ((${visible}) ${args.action === 'read' ? `OR (c.is_published AND EXISTS (SELECT 1 FROM exam_attempts a WHERE a.exam_id=e.id AND a.student_id=$2 AND a.result_published_at IS NOT NULL))` : ''}) AND e.id=$3 AND $2::uuid IS NOT NULL FOR SHARE OF e`, [args.courseId, args.studentId, args.examId])).rows[0];
+      WHERE ((${visible}) ${args.action === 'read' ? `OR (c.is_published AND EXISTS (SELECT 1 FROM exam_attempts a WHERE a.exam_id=e.id AND a.student_id=$2 AND a.result_published_at IS NOT NULL))` : ''}) AND (${examAudience}) AND e.id=$3 FOR SHARE OF e`, [args.courseId, args.studentId, args.examId])).rows[0];
     if (!exam) throw new LearningError('Exam not available.', 404);
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`exam:${args.examId}:${args.studentId}`]);
     let attempt = (await db.query('SELECT * FROM exam_attempts WHERE exam_id=$1 AND student_id=$2 FOR UPDATE', [args.examId, args.studentId])).rows[0];
@@ -267,7 +288,9 @@ export async function adminExamSummary(examId: string): Promise<{ summary: Asses
     const people = (await db.query(`SELECT pr.id AS student_id, pr.full_name, pr.phone,
         a.id AS attempt_id, a.submitted_at, a.score_percent::float AS score, a.passed
       FROM profiles pr LEFT JOIN exam_attempts a ON a.student_id=pr.id AND a.exam_id=$1
-      WHERE pr.role='student' AND (a.id IS NOT NULL OR pr.course_id IN (SELECT course_id FROM exam_courses WHERE exam_id=$1))
+      WHERE pr.role='student' AND (a.id IS NOT NULL OR (pr.course_id IN (SELECT course_id FROM exam_courses WHERE exam_id=$1)
+        AND EXISTS (SELECT 1 FROM internship_applications ap JOIN exams e ON e.id=$1
+          WHERE ap.id=pr.application_id AND ap.approval_status='approved' AND e.college_name=btrim(ap.college_name))))
       ORDER BY pr.full_name`, [examId])).rows;
     const done = people.filter((p) => p.submitted_at);
     const scored = done.filter((p) => p.score !== null);
@@ -326,24 +349,26 @@ export async function adminStudentExams(studentId: string) {
 }
 
 /** Per-exam submission/publication counts for a course (optionally one module). */
-export async function resultScopeSummary(courseId: unknown, moduleId?: unknown) {
+export async function resultScopeSummary(courseId: unknown, moduleId?: unknown, college?: unknown) {
   if (!isUuid(courseId) || (moduleId && !isUuid(moduleId))) throw new LearningError('Choose a course.');
+  const collegeName = college == null ? null : text(college, 200, 'College');
   return inTransaction(async (db) => {
     await finalizeExpired(db);
     return (await db.query(`SELECT e.id AS exam_id, e.title, m.title AS module_title,
       COUNT(a.id) FILTER (WHERE a.submitted_at IS NOT NULL)::int AS submitted,
       COUNT(a.id) FILTER (WHERE a.result_published_at IS NOT NULL)::int AS published
       FROM exams e JOIN modules m ON m.id=e.module_id LEFT JOIN exam_attempts a ON a.exam_id=e.id AND EXISTS (SELECT 1 FROM profiles p WHERE p.id=a.student_id AND p.course_id=$1)
-      WHERE EXISTS (SELECT 1 FROM exam_courses ec WHERE ec.exam_id=e.id AND ec.course_id=$1) AND ($2::uuid IS NULL OR e.module_id=$2) GROUP BY e.id, m.title ORDER BY m.title, e.created_at`, [courseId, moduleId || null])).rows as { exam_id: string; title: string; module_title: string; submitted: number; published: number }[];
+      WHERE EXISTS (SELECT 1 FROM exam_courses ec WHERE ec.exam_id=e.id AND ec.course_id=$1) AND ($2::uuid IS NULL OR e.module_id=$2) AND ($3::text IS NULL OR e.college_name=$3) GROUP BY e.id, m.title ORDER BY m.title, e.created_at`, [courseId, moduleId || null, collegeName])).rows as { exam_id: string; title: string; module_title: string; submitted: number; published: number }[];
   });
 }
 /** Release (or hide) every submitted result for all exams in a course or one module. */
-export async function publishScopeResults(courseId: unknown, moduleId: unknown, published: unknown) {
+export async function publishScopeResults(courseId: unknown, moduleId: unknown, published: unknown, college?: unknown) {
   if (!isUuid(courseId) || (moduleId && !isUuid(moduleId)) || typeof published !== 'boolean') throw new LearningError('Invalid result publication request.');
+  const collegeName = college == null ? null : text(college, 200, 'College');
   return inTransaction(async (db) => {
     await finalizeExpired(db);
     const rows = await db.query(`UPDATE exam_attempts a SET result_published_at=CASE WHEN $3 THEN COALESCE(a.result_published_at,clock_timestamp()) ELSE NULL END
-      FROM exams e, profiles p WHERE e.id=a.exam_id AND p.id=a.student_id AND p.course_id=$1 AND EXISTS (SELECT 1 FROM exam_courses ec WHERE ec.exam_id=e.id AND ec.course_id=$1) AND ($2::uuid IS NULL OR e.module_id=$2) AND a.submitted_at IS NOT NULL RETURNING a.id`, [courseId, moduleId || null, published]);
+      FROM exams e, profiles p WHERE e.id=a.exam_id AND p.id=a.student_id AND p.course_id=$1 AND EXISTS (SELECT 1 FROM exam_courses ec WHERE ec.exam_id=e.id AND ec.course_id=$1) AND ($2::uuid IS NULL OR e.module_id=$2) AND ($4::text IS NULL OR e.college_name=$4) AND a.submitted_at IS NOT NULL RETURNING a.id`, [courseId, moduleId || null, published, collegeName]);
     return { updated: rows.rowCount || 0 };
   });
 }
