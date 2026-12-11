@@ -24,8 +24,11 @@ const { setup, load } = require('./lms-test-harness.cjs');
     const exams = load('lib/exams.ts', mocks); mocks['@/lib/exams'] = exams;
     const practice = load('lib/practice.ts', mocks);
 
-    // legacy exam is still visible to the legacy course's students
+    // Legacy exams must be explicitly assigned before publication.
     const ls = (await pool.query("INSERT INTO profiles(full_name,email,phone,role,course_id) VALUES('L','l@example.test','0000000020','student',$1) RETURNING id", [L])).rows[0].id;
+    await require('./exam-college-fixtures.cjs').examCollegeFixtures(pool, root);
+    await assert.rejects(exams.publishExam(le, true), /Assign a college/);
+    await pool.query("UPDATE exams SET college_name='Test College' WHERE id=$1", [le]);
     await exams.publishExam(le, true);
     assert.equal((await exams.studentExams(L, ls)).length, 1);
 
@@ -50,7 +53,8 @@ const { setup, load } = require('./lms-test-harness.cjs');
     const mixed = [q1[0].id, q1[1].id, q2[0].id];
 
     // one exam, two courses
-    const data = { course_ids: [A, B], module_id: M, title: 'Shared exam', duration_minutes: 10, pass_percent: 50, requires_module_completion: false, question_ids: mixed };
+    await require('./exam-college-fixtures.cjs').examCollegeFixtures(pool, root);
+    const data = { college_name: 'Test College', course_ids: [A, B], module_id: M, title: 'Shared exam', duration_minutes: 10, pass_percent: 50, requires_module_completion: false, question_ids: mixed };
     await assert.rejects(exams.saveExam({ ...data, course_ids: [A, C] }), /every selected course/);
     await assert.rejects(exams.saveExam({ ...data, course_ids: [] }), /1–50/);
     await assert.rejects(exams.saveExam({ ...data, course_ids: [A, A] }), /distinct/);
