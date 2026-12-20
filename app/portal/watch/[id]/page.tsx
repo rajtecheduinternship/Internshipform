@@ -46,7 +46,7 @@ export default function WatchPage({ params }: { params: Promise<{ id: string }> 
   const loading = loadedId !== videoId;
 
   return (
-    <div className="ui-page student-page watch-page flex flex-col"><StudentNavbar /><main id="main-content" tabIndex={-1} className="portal-main space-y-5">
+    <div className="ui-page student-page watch-page flex flex-col"><StudentNavbar signedIn={!!student} /><main id="main-content" tabIndex={-1} className="portal-main space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3"><Link href="/portal/videos" className="ui-link">← {t('Back to my learning', 'मेरी पढ़ाई पर वापस')}</Link>{index >= 0 && <span className="ui-muted">{t('Lesson', 'पाठ')} {index + 1} / {lectures.length}</span>}</div>
       {loading && <LoadingState label={t('Loading lesson', 'पाठ लोड हो रहा है')} className="aspect-video" />}
       {!loading && !video && <div className="ui-card"><Empty title={t('This lesson could not be opened', 'यह पाठ नहीं खुल पाया')}>{t('Check your connection and try again. If this continues, ask your coordinator to check your course access.', 'इंटरनेट जाँचें और फिर कोशिश करें। परेशानी बनी रहे तो अपने शिक्षक से कोर्स की अनुमति जाँचने को कहें।')}<div className="mt-4"><button className="ui-btn" onClick={() => { setLoadedId(''); setAttempt((n) => n + 1); }}>{t('Try again', 'फिर कोशिश करें')}</button></div></Empty></div>}

@@ -1,7 +1,7 @@
 import { STUDENT_FIELDS } from '@/lib/student-fields';
 import { summarizeCompletion } from '@/lib/completion';
 import { getPgPool } from '@/lib/db';
-import { Interval, mergeIntervals, calculateUniqueSecondsWatched } from '@/lib/tracking';
+import { Interval, mergeIntervals } from '@/lib/tracking';
 
 const pool = () => getPgPool();
 
@@ -127,13 +127,14 @@ export async function getStudentCourse(courseId: string | null | undefined, stud
 
 /** A video the student is allowed to watch (in their course, published, not archived). */
 export async function getVideoForStudent(videoId: string, courseId: string | null | undefined, studentId: string) {
-  if (!isUuid(videoId) || !courseId || !await getPublishedCourse(courseId)) return null;
+  if (!isUuid(videoId) || !isUuid(courseId)) return null;
   const r = await pool().query(
     `SELECT v.id, v.module_id, v.title, v.description, v.youtube_video_id, v.thumbnail_url,
             v.duration_seconds, v.required_watch_percent, v.order_index, v.is_published,
             p.id AS p_id, p.total_seconds_watched, p.completion_percentage, p.is_completed,
             p.last_watched_position, p.watched_intervals
        FROM videos v
+       JOIN courses pc ON pc.id = $2 AND pc.is_published
        JOIN modules mm ON mm.id = v.module_id AND mm.is_published AND (mm.is_mandatory OR EXISTS (SELECT 1 FROM course_modules cm WHERE cm.module_id = mm.id AND cm.course_id = $2))
        LEFT JOIN video_progress p ON p.video_id = v.id AND p.student_id = $3
       WHERE v.id = $1 AND v.is_published = true AND v.archived_at IS NULL
@@ -159,10 +160,11 @@ export async function getVideoForStudent(videoId: string, courseId: string | nul
 
 /** Access check + the facts the server needs to validate progress. */
 export async function getVideoAccessMeta(videoId: string, courseId: string | null | undefined) {
-  if (!isUuid(videoId) || !courseId || !await getPublishedCourse(courseId)) return null;
+  if (!isUuid(videoId) || !isUuid(courseId)) return null;
   const r = await pool().query(
     `SELECT v.id, v.duration_seconds, v.required_watch_percent
-       FROM videos v JOIN modules mm ON mm.id = v.module_id AND mm.is_published AND (mm.is_mandatory OR EXISTS (SELECT 1 FROM course_modules cm WHERE cm.module_id = mm.id AND cm.course_id = $2))
+       FROM videos v JOIN courses pc ON pc.id = $2 AND pc.is_published
+       JOIN modules mm ON mm.id = v.module_id AND mm.is_published AND (mm.is_mandatory OR EXISTS (SELECT 1 FROM course_modules cm WHERE cm.module_id = mm.id AND cm.course_id = $2))
       WHERE v.id = $1 AND v.is_published = true AND v.archived_at IS NULL LIMIT 1`,
     [videoId, courseId]
   );
@@ -188,7 +190,12 @@ function sanitizeIntervals(raw: unknown, duration: number): Interval[] {
     const end = Math.min(duration, b);
     if (end > start) out.push([start, end]);
   }
-  return mergeIntervals(out);
+  return out;
+}
+
+// Both callers already have disjoint ranges. Avoid sorting a second time.
+function mergedSeconds(ranges: Interval[]) {
+  return ranges.reduce((total, [start, end]) => total + end - start, 0);
 }
 
 /**
@@ -219,12 +226,12 @@ export async function saveProgress(args: {
       [args.studentId, video.id]
     );
     const prev = existing.rows[0];
-    const prevIntervals = prev ? sanitizeIntervals(prev.watched_intervals, duration) : [];
-    const prevSeconds = calculateUniqueSecondsWatched(prevIntervals);
+    const prevIntervals = prev ? mergeIntervals(sanitizeIntervals(prev.watched_intervals, duration)) : [];
+    const prevSeconds = mergedSeconds(prevIntervals);
 
     // Union with what we already hold, so a stale tab can never erase progress.
     let merged = mergeIntervals([...prevIntervals, ...sanitizeIntervals(args.intervals, duration)]);
-    let seconds = calculateUniqueSecondsWatched(merged);
+    let seconds = mergedSeconds(merged);
 
     // Anti-cheat: you cannot gain more unique seconds than real time allows.
     const idle = prev ? Math.max(0, Number(prev.idle_secs)) : 0;

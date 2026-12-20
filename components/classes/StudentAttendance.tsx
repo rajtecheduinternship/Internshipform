@@ -1,4 +1,5 @@
 'use client';
+import { useVisibleRefresh } from '@/hooks/useVisibleRefresh';
 import { createContext,useContext,useCallback,useEffect,useRef,useState } from 'react';
 import { useCopy } from '@/components/help/i18n';
 import { classTime } from '@/lib/class-calendar';
@@ -7,7 +8,7 @@ import type { AttendanceHistory,AttendanceRecord } from '@/lib/attendance';
 import type { LiveClass } from '@/lib/live-classes';
 import AttendanceStatus from './AttendanceStatus';
 const Context=createContext<ReturnType<typeof useAttendance>|null>(null);
-export function AttendanceProvider({children}:{children:React.ReactNode}){const data=useAttendance();return <Context.Provider value={data}>{children}</Context.Provider>;}
+export function AttendanceProvider({children, enabled=true}:{children:React.ReactNode; enabled?:boolean}){const data=useAttendance(enabled);return <Context.Provider value={data}>{children}</Context.Provider>;}
 const changed=()=>window.dispatchEvent(new Event('class-attendance-changed'));
 export function JoinClass({ item,now }: {item:LiveClass;now:number}) {
   const t=useCopy();const [busy,setBusy]=useState(false);const [error,setError]=useState('');
@@ -38,7 +39,12 @@ export function useAttendance(enabled=true){
   const sequence=useRef(0);
   const [records,setRecords]=useState<AttendanceHistory[]>([]);const [error,setError]=useState(false);const [loading,setLoading]=useState(true);
   const load=useCallback(async()=>{const current=++sequence.current;try{const r=await fetch('/api/portal/attendance',{cache:'no-store'});if(!r.ok)throw new Error('attendance');const d=await r.json();if(current===sequence.current){setRecords(d.attendance||[]);setError(false);}}catch{if(current===sequence.current)setError(true);}finally{if(current===sequence.current)setLoading(false);}},[]);
-  useEffect(()=>{if(!enabled)return;void load();const timer=setInterval(()=>{void load();},60000);window.addEventListener('focus',load);window.addEventListener('class-attendance-changed',load);return()=>{clearInterval(timer);window.removeEventListener('focus',load);window.removeEventListener('class-attendance-changed',load);};},[enabled,load]);
+  useVisibleRefresh(load, enabled);
+  useEffect(() => {
+    if (!enabled) return;
+    window.addEventListener('class-attendance-changed', load);
+    return () => window.removeEventListener('class-attendance-changed', load);
+  }, [enabled, load]);
   return {records,error,loading,load};
 }
 export default function StudentAttendance({enabled=true}:{enabled?:boolean}){

@@ -96,6 +96,10 @@ export default function YouTubePlayer({
   const durationRef = useRef<number>(0);
   const lastLoggedSecRef = useRef<number>(lastPosition);
   const isCompletedRef = useRef<boolean>(false);
+  const lastSaved = useRef('');
+  const saving = useRef(0);
+  const lastSaveAt = useRef(0);
+  const started = useRef(false);
   const onProgressRef = useRef(onProgress);
 
   useEffect(() => {
@@ -136,8 +140,8 @@ export default function YouTubePlayer({
   }, [studentEmail, videoId]);
 
   // Stable progress flush function
-  const flushProgress = useCallback((isFinal = false) => {
-    if (!studentEmail || !videoId) return;
+  const flushProgress = useCallback((isFinal = false, periodic = false) => {
+    if (!studentEmail || !videoId || !started.current) return;
 
     const merged = mergeIntervals(intervalsRef.current);
     const uniqueSec = calculateUniqueSecondsWatched(merged);
@@ -145,7 +149,8 @@ export default function YouTubePlayer({
     const pct = calculateCompletionPercentage(merged, dur);
     const completed = pct >= requiredPercent;
 
-    if (completed && !isCompletedRef.current) {
+    const justCompleted = completed && !isCompletedRef.current;
+    if (justCompleted) {
       isCompletedRef.current = true;
       setIsCompleted(true);
     }
@@ -166,17 +171,28 @@ export default function YouTubePlayer({
       watched_intervals: merged,
     };
 
-    if (isFinal && typeof navigator !== 'undefined' && navigator.sendBeacon) {
-      const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
-      navigator.sendBeacon('/api/tracking/heartbeat', blob);
-    } else {
-      fetch('/api/tracking/heartbeat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        keepalive: true,
-      }).catch((e) => console.error('Heartbeat fetch error:', e));
-    }
+    const body = JSON.stringify(payload);
+    if (body === lastSaved.current) return;
+    // The first write is capped at 30 watched seconds. Check early even at 2x.
+    // Slow down only after acknowledgement. Pause/end/exit and completion bypass this.
+    const now = performance.now();
+    if (periodic && !justCompleted && (saving.current || (lastSaved.current && now - lastSaveAt.current < 59_000))) return;
+    if (isFinal && navigator.sendBeacon?.('/api/tracking/heartbeat', new Blob([body], { type: 'application/json' }))) return;
+    saving.current++;
+    void fetch('/api/tracking/heartbeat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      keepalive: true,
+    }).then(async (response) => {
+      if (!response.ok) throw new Error('Progress save failed');
+      const { progress } = await response.json();
+      if (now >= lastSaveAt.current && progress?.total_seconds_watched >= uniqueSec) {
+        lastSaved.current = body;
+        lastSaveAt.current = now;
+      }
+    }).catch((e) => console.error('Heartbeat fetch error:', e))
+      .finally(() => { saving.current--; });
   }, [studentEmail, videoId, requiredPercent]);
 
   // Log events (play, pause, ended, blur)
@@ -242,6 +258,7 @@ export default function YouTubePlayer({
 
               // PLAYING
               if (state === window.YT.PlayerState.PLAYING) {
+                started.current = true;
                 setIsPlaying(true);
                 segmentStartRef.current = current;
                 logEvent('play', current);
@@ -298,6 +315,8 @@ export default function YouTubePlayer({
 
     return () => {
       isDestroyed = true;
+      // Next.js lesson navigation does not fire beforeunload.
+      flushProgress(true);
       window.clearTimeout(readyTimeout);
       if (apiReady && window.onYouTubeIframeAPIReady === apiReady) window.onYouTubeIframeAPIReady = prevCallback;
       if (playerRef.current) {
@@ -335,10 +354,7 @@ export default function YouTubePlayer({
       }
     }, 1000);
 
-    // 20s keeps ~200 concurrent viewers at ~10 writes/sec; pause/end/unload flush immediately.
-    const heartbeatTimer = setInterval(() => {
-      flushProgress();
-    }, 20000);
+    const heartbeatTimer = setInterval(() => flushProgress(false, true), 10_000);
 
     return () => {
       clearInterval(intervalTimer);
@@ -362,11 +378,11 @@ export default function YouTubePlayer({
     };
 
     window.addEventListener('blur', handleBlur);
-    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('pagehide', handleBeforeUnload);
 
     return () => {
       window.removeEventListener('blur', handleBlur);
-      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('pagehide', handleBeforeUnload);
     };
   }, [isPlaying, logEvent, flushProgress]);
 

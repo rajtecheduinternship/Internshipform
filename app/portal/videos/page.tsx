@@ -58,7 +58,7 @@ export default function VideoLibraryPage() {
 
   return (
     <div className="ui-page student-page learning-page flex flex-col">
-      <StudentNavbar />
+      <StudentNavbar signedIn={!!student} />
       <main id="main-content" className="portal-main" tabIndex={-1}>
         <div className="page-heading">
           <div><div className="ui-eyebrow">{t('YOUR LEARNING JOURNEY', 'आपकी सीखने की यात्रा')}</div>

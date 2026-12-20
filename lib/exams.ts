@@ -175,8 +175,9 @@ function attemptQuestions(questions: Questions): Questions {
 function checkedAnswers(raw: unknown, questions: Questions): Record<string, number> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new LearningError('Invalid answers.');
   const answers: Record<string, number> = {};
+  const byId = new Map(questions.map(q => [q.id, q]));
   for (const [id, answer] of Object.entries(raw)) {
-    const q = questions.find((q) => q.id === id);
+    const q = byId.get(id);
     if (!q || !Number.isInteger(answer) || Number(answer) < 0 || Number(answer) >= q.options.length) throw new LearningError('Invalid question or answer option.');
     answers[id] = Number(answer);
   }
@@ -185,7 +186,9 @@ function checkedAnswers(raw: unknown, questions: Questions): Record<string, numb
 export async function attemptExam(args: { examId: string; courseId: string | null | undefined; studentId: string; action: 'read' | 'start' | 'save' | 'submit'; answers?: unknown; focusEvent?: boolean }) {
   if (!isUuid(args.examId) || !isUuid(args.courseId)) throw new LearningError('Exam not available.', 404);
   return inTransaction(async (db) => {
-    const exam = (await db.query(`SELECT e.*, true AS eligible
+    // Resume, save and submit use the attempt's frozen question order.
+    const fields = args.action === 'start' ? 'e.questions, e.opens_at, e.closes_at, e.duration_minutes,' : '';
+    const exam = (await db.query(`SELECT e.id, ${fields} e.pass_percent
       FROM exams e JOIN exam_courses ec ON ec.exam_id=e.id AND ec.course_id=$1 JOIN courses c ON c.id=ec.course_id JOIN modules m ON m.id=e.module_id
       WHERE ((${visible}) ${args.action === 'read' ? `OR (c.is_published AND EXISTS (SELECT 1 FROM exam_attempts a WHERE a.exam_id=e.id AND a.student_id=$2 AND a.result_published_at IS NOT NULL))` : ''}) AND (${examAudience}) AND e.id=$3 FOR SHARE OF e`, [args.courseId, args.studentId, args.examId])).rows[0];
     if (!exam) throw new LearningError('Exam not available.', 404);
@@ -208,12 +211,20 @@ export async function attemptExam(args: { examId: string; courseId: string | nul
       const incoming = args.answers === undefined && args.focusEvent ? {} : checkedAnswers(args.answers, attempt.questions);
       // Merge patches so an answer save cannot erase unrelated answers from another request.
       attempt.answers = { ...attempt.answers, ...incoming };
-      attempt = (await db.query('UPDATE exam_attempts SET answers=$2,focus_events=LEAST(focus_events+$3,10000) WHERE id=$1 RETURNING *', [attempt.id, JSON.stringify(attempt.answers), args.focusEvent ? 1 : 0])).rows[0];
+      if (args.action === 'save') {
+        await db.query('UPDATE exam_attempts SET answers=$2,focus_events=LEAST(focus_events+$3,10000) WHERE id=$1', [attempt.id, JSON.stringify(attempt.answers), args.focusEvent ? 1 : 0]);
+      }
     }
     if (!attempt.submitted_at && (expired || args.action === 'submit')) {
       const questions: Questions = attempt.questions;
       const grade = gradeAttempt(questions, attempt.answers, exam.pass_percent);
-      attempt = (await db.query('UPDATE exam_attempts SET submitted_at=$2,correct_count=$3,score_percent=$4,passed=$5 WHERE id=$1 RETURNING *', [attempt.id, expired ? attempt.deadline_at : now, grade.correct_count, grade.score_percent, grade.passed])).rows[0];
+      // Commit the last answers and grade in one write. Expired attempts use saved answers only.
+      const result = await db.query(`UPDATE exam_attempts SET submitted_at=$2,correct_count=$3,
+        score_percent=$4,passed=$5,answers=$6,focus_events=LEAST(focus_events+$7,10000)
+        WHERE id=$1 RETURNING submitted_at,correct_count,score_percent,passed`,
+        [attempt.id, expired ? attempt.deadline_at : now, grade.correct_count, grade.score_percent,
+          grade.passed, JSON.stringify(attempt.answers), !expired && args.focusEvent ? 1 : 0]);
+      Object.assign(attempt, result.rows[0]);
     }
     return {
       id: attempt.id, deadline_at: attempt.deadline_at, server_now: now.toISOString(), submitted_at: attempt.submitted_at,
