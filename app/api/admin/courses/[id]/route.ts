@@ -58,7 +58,8 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
     if (!isUuid(id) || !(await adminDeleteCourse(id))) return NextResponse.json({ error: 'Not found' }, { status: 404 });
     return NextResponse.json({ success: true });
   } catch (e) {
-    if ((e as { code?: string }).code === '23503') return NextResponse.json({ error: 'Attendance history must be retained. Unpublish this course instead of deleting it.' }, { status: 409 });
+    const code = (e as { code?: string }).code;
+    if (code === '23503' || code === '23001') return NextResponse.json({ error: 'Attendance history must be retained. Unpublish this course instead of deleting it.' }, { status: 409 });
     return learningErrorResponse(e);
   }
 }

@@ -1,5 +1,6 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useVisibleRefresh } from '@/hooks/useVisibleRefresh';
+import { useCallback, useState } from 'react';
 import Link from 'next/link';
 import { useCopy } from '@/components/help/i18n';
 import { classTime } from '@/lib/class-calendar';
@@ -19,16 +20,11 @@ export default function StudentClasses({ calendar = false }: { calendar?: boolea
       setItems((await res.json()).classes); setError(false);
     } catch { setError(true); } finally { setLoading(false); setNow(Date.now()); }
   }, []);
-  useEffect(() => {
-    void load();
-    const timer = setInterval(() => { void load(); }, 60000);
-    window.addEventListener('focus', load);
-    return () => { clearInterval(timer); window.removeEventListener('focus', load); };
-  }, [load]);
+  useVisibleRefresh(load);
   const upcoming = items.filter((c) => !c.is_cancelled && +new Date(c.ends_at) > now).sort((a, b) => +new Date(a.starts_at) - +new Date(b.starts_at));
   if (loading) return <p role="status">{t('Loading class notices…', 'कक्षा सूचनाएँ लोड हो रही हैं…')}</p>;
   if (error) return <p role="alert">{t('Could not load class notices.', 'कक्षा सूचनाएँ नहीं खुलीं।')} <button className="ui-link" onClick={load}>{t('Retry', 'फिर कोशिश करें')}</button></p>;
-  return <AttendanceProvider><div className="space-y-4 mb-6">
+  return <AttendanceProvider enabled={calendar || upcoming.length > 0}><div className="space-y-4 mb-6">
     <section className="ui-card ui-card-pad space-y-3" aria-label="Notice board / सूचना पट्ट">
       <h2 className="ui-h2">{t('Notice board · Online classes', 'सूचना पट्ट · ऑनलाइन कक्षाएँ')}</h2>
       {!upcoming.length && <p>{t('No upcoming online classes. Check back for your next class.', 'अभी कोई आगामी ऑनलाइन कक्षा नहीं है। अगली कक्षा के लिए फिर देखें।')}</p>}

@@ -48,7 +48,9 @@ const {setup,load}=require('./lms-test-harness.cjs');
  for(const edit of [{course_id:courses[1],module_id:null},{starts_at:new Date(now-1200000).toISOString()},{module_id:null}])await assert.rejects(classes.saveClass({...raw,...edit},live.id),/cannot be changed/);
  await classes.saveClass({...raw,is_published:false},live.id);const history=await attendance.studentAttendance(students[0],courses[0]);assert.equal(history.find((r)=>r.class_id===live.id).status,'present','own history survives hiding class');assert.equal(JSON.stringify(history).includes('meet_url'),false);assert.equal(JSON.stringify(history).includes('Teacher verified participants'),false,'admin decision notes remain internal');
  await assert.rejects(attendance.recordJoin(live.id,students[0],courses[0]));await assert.rejects(attendance.requestAttendance(live.id,late,courses[0],'Hidden class'));
- await assert.rejects(pool.query('DELETE FROM modules WHERE id=$1',[mod]),(e)=>e.code==='23503');await assert.rejects(pool.query('DELETE FROM courses WHERE id=$1',[courses[0]]),(e)=>e.code==='23503');
+ // PostgreSQL may report RESTRICT (23001) separately from a foreign key violation.
+ const restricted = (e) => ['23503', '23001'].includes(e.code) && !!e.constraint;
+ await assert.rejects(pool.query('DELETE FROM modules WHERE id=$1',[mod]),restricted);await assert.rejects(pool.query('DELETE FROM courses WHERE id=$1',[courses[0]]),restricted);
  await pool.query('UPDATE profiles SET course_id=$1 WHERE id=$2',[courses[1],students[0]]);assert.equal((await attendance.adminAttendance(live.id)).students.find((s)=>s.student_id===students[0]).currently_enrolled,false,'historical participants remain in admin roster');assert.equal((await attendance.studentAttendance(students[0],courses[0])).length,0);
  assert.equal((await attendance.adminStudentAttendance(students[0]))[0].status,'present');
  process.env.SESSION_SECRET='attendance-guard-test-secret';const auth=load('lib/auth.ts',{'@/lib/db':{db:{}}});const route=load('app/api/admin/classes/[id]/attendance/route.ts',{...mocks,'@/lib/auth':auth,'@/lib/attendance':attendance});

@@ -1,4 +1,5 @@
 'use client';
+import { useVisibleRefresh } from '@/hooks/useVisibleRefresh';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { SubmittedResult } from '@/components/exams/ExamStatus';
@@ -22,10 +23,16 @@ function ExamAttempt({ id }: { id: string }) {
   const [error, setError] = useState(''); const [pending, setPending] = useState(0); const [submitting, setSubmitting] = useState(false);
   const [remaining, setRemaining] = useState(0); const target = useRef(0); const active = useRef(false); const expiredRequest = useRef(false); const nextExpiryCheck = useRef(0);
   const queue = useRef(Promise.resolve()); const revision = useRef(0); const [savedRevision, setSavedRevision] = useState(0);
-  const send = useCallback(async (method: string, body?: unknown) => {
+  const snapshotRef = useRef<PublicAttempt | null>(null);
+  const send = useCallback(async (method: string, body?: Record<string, unknown>) => {
+    const snapshot = snapshotRef.current;
+    if (method === 'PATCH' && snapshot) body = { ...body, known_attempt_id: snapshot.id };
     const r = await fetch(`/api/portal/exams/${id}/attempt`, { method, cache: 'no-store', headers: body === undefined ? undefined : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Request failed');
-    const a: PublicAttempt | null = d.attempt;
+    const a: PublicAttempt | null = d.saved && snapshot && d.saved.id === snapshot.id
+      ? { ...snapshot, ...d.saved, answers: answerRef.current }
+      : d.attempt;
+    snapshotRef.current = a;
     setAttempt(a); active.current = !!a && !a.submitted_at;
     if (a) {
       target.current = performance.now() + Math.max(0, +new Date(a.deadline_at) - +new Date(a.server_now));
@@ -64,13 +71,12 @@ function ExamAttempt({ id }: { id: string }) {
     window.addEventListener('beforeunload', warn); document.addEventListener('visibilitychange', visibility);
     return () => { window.removeEventListener('beforeunload', warn); document.removeEventListener('visibilitychange', visibility); };
   }, [attempt, enqueue, send]);
-  useEffect(() => {
-    if (!attempt?.submitted_at) return;
-    const refreshResult = () => { void send('GET').catch((e) => setError(e.message)); };
-    const timer = setInterval(refreshResult, 30000);
-    window.addEventListener('focus', refreshResult);
-    return () => { clearInterval(timer); window.removeEventListener('focus', refreshResult); };
-  }, [attempt?.submitted_at, send]);
+  const refreshResult = useCallback(async () => {
+    try { await send('GET'); setError(''); }
+    catch (e) { setError((e as Error).message); }
+  }, [send]);
+  // Published scores can be withdrawn. Keep checking, less often, and on focus.
+  useVisibleRefresh(refreshResult, !!attempt?.submitted_at, attempt?.result_published_at ? 120_000 : 30_000, false);
   function choose(questionId: string, answer: number) {
     const snapshot = { ...answerRef.current, [questionId]: answer };
     answerRef.current = snapshot; setAnswers(snapshot); const rev = ++revision.current;
@@ -82,7 +88,7 @@ function ExamAttempt({ id }: { id: string }) {
     enqueue(async () => { try { await send('PUT', { answers: answerRef.current }); setError(''); } finally { setSubmitting(false); } });
   }
   const ongoing = !!attempt && !attempt.submitted_at;
-  return <div className="ui-page student-page"><StudentNavbar /><main id="main-content" className="portal-main space-y-5">
+  return <div className="ui-page student-page"><StudentNavbar signedIn={!!student} /><main id="main-content" className="portal-main space-y-5">
     <Link href="/portal/exams" className="ui-link">← {t('All examinations', 'सभी परीक्षाएँ')}</Link>
     <h1 className="ui-h1">{exam?.title || t('Module examination', 'मॉड्यूल परीक्षा')}</h1>
     {error && <p role="alert" className="ui-card ui-card-pad">{error} <button className="ui-link" onClick={() => enqueue(async () => { await reloadExams(); const a = await send('GET'); if (a) { answerRef.current = { ...a.answers, ...answerRef.current }; setAnswers(answerRef.current); } setReady(true); setError(''); })}>{t('Reconnect / reload status', 'फिर जुड़ें / स्थिति लोड करें')}</button>{ongoing && <button className="ui-btn ml-2" onClick={() => enqueue(async () => { await send('PATCH', { answers: answerRef.current }); setSavedRevision(revision.current); setError(''); })}>{t('Retry saving answers', 'उत्तर फिर सेव करें')}</button>}</p>}

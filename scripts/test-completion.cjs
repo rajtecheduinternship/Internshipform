@@ -47,6 +47,14 @@ assert.equal(summarizeCompletion([{ videos: [{ progress: { is_completed: true } 
     assert.equal(await lms.getStudentCourse(course, student), null);
     await pool.query('UPDATE modules SET is_mandatory=true WHERE id=$1', [mod]);
     assert.equal((await lms.getStudentCourse(other, student)).modules.length, 1, 'mandatory modules retain existing global semantics');
+    // Simulate the player's first checkpoint and a minute of 2x playback.
+    const long = (await pool.query("INSERT INTO videos(module_id,title,youtube_video_id,duration_seconds) VALUES($1,'Long','long',200) RETURNING *", [mod])).rows[0];
+    const save = (position, intervals) => lms.saveProgress({ ...args, video: long, position, intervals });
+    assert.equal((await save(20, [[0,20]])).data.total_seconds_watched, 20);
+    assert.equal((await save(140, [[0,140]])).data.total_seconds_watched, 20, 'instant progress jumps must still be rejected');
+    await pool.query("UPDATE video_progress SET updated_at=NOW()-interval '60 seconds' WHERE video_id=$1", [long.id]);
+    assert.equal((await save(140, [[70,140],[10,80]])).data.total_seconds_watched, 140, '2x playback and overlapping intervals');
+    assert.equal((await save(145, [[140,145]])).data.total_seconds_watched, 145, 'pause between checkpoints');
     console.log('PASS publication cycle, enrollment boundaries, dynamic completion, empty modules, admin totals, concurrent heartbeats');
   } finally { await cleanup(); }
   await testLegacyIdentityMigration();

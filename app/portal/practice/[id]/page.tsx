@@ -36,7 +36,7 @@ function Practice({ id }: { id: string }) {
   const choose = (qid: string, n: number) => { const next = { ...answers, [qid]: n }; setAnswers(next); run(async () => { await call('PATCH', { answers: next }); setError(''); }); };
   const ongoing = !!attempt && !attempt.submitted_at, done = !!attempt?.submitted_at;
   const r = attempt?.result;
-  return <div className="ui-page student-page"><StudentNavbar /><main id="main-content" className="portal-main space-y-5">
+  return <div className="ui-page student-page"><StudentNavbar signedIn={!!student} /><main id="main-content" className="portal-main space-y-5">
     <Link href="/portal/exams" className="ui-link">← {t('All examinations', 'सभी परीक्षाएँ')}</Link>
     <h1 className="ui-h1 break-words">{title || t('Practice exam', 'अभ्यास परीक्षा')}</h1>
     {error && <p role="alert" className="ui-card ui-card-pad">{error}</p>}

@@ -85,7 +85,11 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const attempt = (await json(ctxs[0],`/api/portal/exams/${exam.id}/attempt`)).attempt;
     assert(!JSON.stringify(attempt).includes('answer_index'));
     const stored = (await pool.query('SELECT questions FROM exam_attempts WHERE id=$1',[attempt.id])).rows[0].questions[0];
+    const ack = studentPage.waitForResponse(r => r.url().endsWith('/attempt') && r.request().method() === 'PATCH' && !r.request().postDataJSON().focus_event);
     await studentPage.getByRole('radio').nth(stored.answer_index).check();
+    const body = await (await ack).json();
+    assert.equal(body.saved.id, attempt.id);
+    assert(!('questions' in body.saved) && !('answers' in body.saved));
     // Autosave is verified via the real API, then submit and reload via the student page.
     await studentPage.getByText('All changes saved',{exact:false}).waitFor();
     await studentPage.getByRole('button',{name:'Submit examination',exact:false}).click();

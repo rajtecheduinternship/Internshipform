@@ -121,7 +121,9 @@ const fixtures = {
       await page.locator('.admin-nav').getByRole('button', { name: label, exact: false }).click();
     }
     await adminTab('Students'); await page.locator('.admin-student-card').first().waitFor(); await noOverflow('admin students'); await shot('admin-students-mobile');
-    await page.locator('.admin-student-card').getByRole('button', { name: profile.full_name }).click(); await page.locator('#stu-course').waitFor();
+    await page.locator('.admin-student-card').getByRole('button', { name: profile.full_name }).click();
+    await page.getByRole('button', { name: 'Edit student details & password', exact: true }).click();
+    await page.getByRole('region', { name: 'Edit student', exact: true }).getByLabel('Internship course', { exact: true }).waitFor();
     await noOverflow('student drawer'); await page.getByRole('button', { name: 'Close', exact: true }).click();
     await adminTab('Courses'); await page.getByRole('button', { name: 'Edit & modules' }).first().waitFor(); await noOverflow('admin courses');
     await page.getByRole('button', { name: 'Edit & modules' }).first().click(); await page.getByRole('button', { name: 'Save details' }).waitFor(); await noOverflow('course drawer');

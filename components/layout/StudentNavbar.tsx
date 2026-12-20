@@ -2,35 +2,27 @@
 
 import { Spinner } from '@/components/LoadingState';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
-import { StudentProfile } from '@/hooks/useStudent';
+
 import Walkthrough from '@/components/help/Walkthrough';
 import { LangToggle, useCopy } from '@/components/help/i18n';
 import { Icon, IconName } from '@/components/icons';
 
-export default function StudentNavbar() {
+export default function StudentNavbar({ signedIn = false }: { signedIn?: boolean }) {
   const t = useCopy();
   const pathname = usePathname();
   const router = useRouter();
-  const [student, setStudent] = useState<StudentProfile | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState(false);
-  useEffect(() => {
-    let active = true;
-    fetch('/api/portal/me').then((res) => res.ok ? res.json() : null)
-      .then((data) => { if (active) setStudent(data?.profile ?? null); }).catch(() => undefined);
-    return () => { active = false; };
-  }, [pathname]);
-
   async function handleLogout() {
     setSigningOut(true); setError(false);
     try {
       const res = await fetch('/api/portal/logout', { method: 'POST' });
       if (!res.ok) throw new Error('logout');
-      setStudent(null); router.push('/portal/login');
+      router.push('/portal/login');
     } catch { setError(true); setSigningOut(false); }
   }
 
@@ -57,7 +49,7 @@ export default function StudentNavbar() {
           <div className="student-header-actions">
             <LangToggle />
             <span className="desktop-tour"><Walkthrough kind="student" storageKey="rts_tour_student" /></span>
-            {student && <button onClick={handleLogout} disabled={signingOut} className="icon-button" aria-label={t('Sign out', 'बाहर निकलें')} title={t('Sign out', 'बाहर निकलें')}>{signingOut ? <Spinner /> : <Icon name="logout" size={19} />}</button>}
+            {signedIn && <button onClick={handleLogout} disabled={signingOut} className="icon-button" aria-label={t('Sign out', 'बाहर निकलें')} title={t('Sign out', 'बाहर निकलें')}>{signingOut ? <Spinner /> : <Icon name="logout" size={19} />}</button>}
           </div>
         </div>
         {error && <p role="alert" className="text-center text-sm pb-2" style={{ color: 'var(--bad)' }}>{t('Could not sign out. Try again.', 'बाहर नहीं निकल पाए। फिर कोशिश करें।')}</p>}

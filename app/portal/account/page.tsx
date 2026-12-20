@@ -53,7 +53,7 @@ export default function AccountPage() {
 
   return (
     <div className="ui-page student-page flex flex-col">
-      <StudentNavbar />
+      <StudentNavbar signedIn={!!student} />
       <main id="main-content" tabIndex={-1} className="portal-main">
         <div className="page-heading"><div><div className="ui-eyebrow">{t('YOUR DETAILS, YOUR CONTROL', 'आपकी जानकारी, आपका खाता')}</div><h1>{t('Make yourself at home.', 'अपना खाता सँभालें।')}</h1><p>{t('Check your details and keep your password safe.', 'अपनी जानकारी देखें और पासवर्ड सुरक्षित रखें।')}</p></div></div>
         {!student ? <LoadingState label={t('Loading your account', 'आपका खाता लोड हो रहा है')} /> : <div className="grid gap-6 md:grid-cols-[1fr_minmax(0,26rem)]">
