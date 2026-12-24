@@ -25,9 +25,12 @@ export function generateAttendancePDF(report: SheetReport): Buffer {
   doc.text(report.ref_no, 22, headH - 5.4);
   doc.text(dmy(report.generated_at), 177, headH - 5.4);
 
-  const clean = (v: string, fallback: string) => v.trim() ? v.trim().toUpperCase() === v.trim() ? v.trim() : v.trim() : fallback;
+  // A number the student never gave is left off the sheet, not printed as "N/A".
+  const given = (v: string) => /^(n\.?\/?a\.?|nil|none|-*)$/i.test(v.trim()) ? '' : v.trim();
+  const numbers = [['University Registration Number', given(d.registration_number)], ['University Roll Number', given(d.roll_number)]]
+    .filter(([, value]) => value).map(([label, value]) => `${label} **${value}**`).join(' , ');
   const text = [
-    `This is to formally acknowledge that ${title} **${d.student_name.toUpperCase()}** bearing University Registration Number **${clean(d.registration_number, 'N/A')}** , University Roll Number **${clean(d.roll_number, 'N/A')}**`,
+    `This is to formally acknowledge that ${title} **${d.student_name.toUpperCase()}**${numbers ? ` bearing ${numbers}` : ''}`,
     `from **${(d.college || 'N/A').toUpperCase()}** ,${d.university ? ` under **${d.university}**,` : ''} has successfully completed on **${dmy(report.start_date)} to ${dmy(report.end_date)} , ${d.hours} hours Duration** ${poss} internship program at **Rajtech Technological System (P) Ltd.**`,
   ].join(' ');
 
@@ -57,29 +60,48 @@ export function generateAttendancePDF(report: SheetReport): Buffer {
     y += 8.2;
   });
 
-  // Table, same three columns and title row as the Word template.
-  const tx = 30, cols = [38, 32, 36], tw = cols.reduce((a, b) => a + b, 0);
-  doc.setLineWidth(0.25);
-  const cell = (str: string, x: number, w: number, top: number, bold = false) => {
-    doc.rect(x, top, w, rowH); doc.setFont('times', bold ? 'bold' : 'normal'); doc.setFontSize(11.5);
-    doc.text(str, x + w / 2, top + rowH - 1.9, { align: 'center' });
-  };
-  const header = () => {
-    doc.rect(tx, y, tw, rowH + 0.6); doc.setFont('times', 'bold'); doc.setFontSize(13);
-    doc.text('Internship Attendance Sheet', tx + tw / 2, y + rowH - 1.5, { align: 'center' }); y += rowH + 0.6;
-    ['Date', 'Days', 'Attendance'].forEach((h, i) => cell(h, tx + cols.slice(0, i).reduce((a, b) => a + b, 0), cols[i], y)); y += rowH;
-  };
-  y += 3; header();
-  for (const row of d.rows) {
-    if (y + rowH > 282) { doc.addPage(); y = 20; header(); }
-    [dmy(row.date), `Day-${row.day}`, row.status].forEach((v, i) => cell(v, tx + cols.slice(0, i).reduce((a, b) => a + b, 0), cols[i], y));
-    y += rowH;
-  }
+  // Table, same three columns and title row as the Word template. The sheet is always one page:
+  // signature below the table if it fits, else beside it, else long ranges are split into side-by-side columns.
+  const sealW = 46, sealH = sealW * SEAL.height / SEAL.width, signH = sealH + 8;
+  const bottom = 290, titleH = rowH + 0.6, minRowH = 4.6;
+  const top = y + 3, room = bottom - top - titleH; // room for the column headings and rows
+  const n = d.rows.length;
+  const fitsBelow = (n + 1) * rowH + signH <= room;
+  const beside = !fitsBelow && room / (n + 1) >= minRowH;
+  let columns = 1;
+  if (!fitsBelow && !beside) for (columns = 2; columns < 4 && (room - signH) / (Math.ceil(n / columns) + 1) < minRowH; columns++);
+  const perColumn = Math.ceil(n / columns);
+  const h = Math.min(rowH, (beside ? room : room - signH) / (perColumn + 1));
+  const gapX = 4, base = [38, 32, 36];
+  const tw = columns === 1 ? 106 : (right - left - gapX * (columns - 1)) / columns;
+  const tx = columns === 1 ? 30 : left;
+  const cols = base.map((w) => w * tw / 106);
+  const tableW = columns * tw + gapX * (columns - 1);
+  const size = Math.min(11.5, h * 2.1, tw * 0.22);
 
-  // Seal + signature label, kept on the last page.
-  const sealW = 46, sealH = sealW * SEAL.height / SEAL.width;
-  if (y + sealH > 290) { doc.addPage(); y = 25; }
-  const sy = Math.min(y - 4, 290 - sealH - 9);
+  doc.setLineWidth(0.25);
+  doc.rect(tx, top, tableW, titleH); doc.setFont('times', 'bold'); doc.setFontSize(13);
+  doc.text('Internship Attendance Sheet', tx + tableW / 2, top + rowH - 1.5, { align: 'center' });
+  const tableRow = (values: string[], x: number, rowTop: number, bold = false) => {
+    doc.setFont('times', bold ? 'bold' : 'normal');
+    values.forEach((v, i) => {
+      doc.setFontSize(size);
+      doc.rect(x, rowTop, cols[i], h);
+      const width = doc.getTextWidth(v), max = cols[i] - 1.2; // narrow columns: shrink to stay inside the cell
+      if (width > max) doc.setFontSize(size * max / width);
+      doc.text(v, x + cols[i] / 2, rowTop + h / 2, { align: 'center', baseline: 'middle' });
+      x += cols[i];
+    });
+  };
+  for (let c = 0; c < columns; c++) {
+    const x = tx + c * (tw + gapX);
+    tableRow(['Date', 'Days', 'Attendance'], x, top + titleH, true);
+    d.rows.slice(c * perColumn, (c + 1) * perColumn).forEach((row, i) => tableRow([dmy(row.date), `Day-${row.day}`, row.status], x, top + titleH + (i + 1) * h));
+  }
+  const tableEnd = top + titleH + (perColumn + 1) * h;
+
+  // Seal + signature label.
+  const sy = beside ? Math.min(Math.max(top, tableEnd - sealH - 6), bottom - signH) : Math.min(tableEnd - (columns === 1 ? 4 : 0), bottom - signH + 1);
   doc.addImage(SEAL.data, 'JPEG', 140, sy, sealW, sealH);
   doc.setFont('times', 'normal'); doc.setFontSize(13); doc.text('Signature & Seal', 143, sy + sealH + 6);
   return Buffer.from(doc.output('arraybuffer'));
