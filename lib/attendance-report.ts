@@ -4,6 +4,8 @@ import { LearningError } from '@/lib/learning-errors';
 
 /** The sheet must show at least this overall attendance (admin decision). */
 export const MIN_PERCENT = 90;
+/** Hours each day attended counts for; must match the timing printed by lib/attendance-pdf.ts. */
+const HOURS_PER_DAY = 4.5;
 export function attendanceReportScope(courseId: unknown, college: unknown): { course: string | null; college: string | null } {
   if (courseId !== null && courseId !== undefined && courseId !== '' && !isUuid(courseId)) throw new LearningError('Choose a valid course.');
   if (college !== null && college !== undefined && (typeof college !== 'string' || !college.trim() || college.length > 200)) throw new LearningError('Choose a valid college.');
@@ -44,10 +46,11 @@ const tally = (present: number, total: number): Tally => ({ present, total, perc
  *  - recorded: a day counts only if the admin approved a class that day as present.
  *  - A class nobody marked counts as attended; a day is Absent only when every class
  *    that day was explicitly marked absent.
- *  - If overall attendance is still below `minPercent`, the earliest Absent days are
- *    shown as Present until the minimum is reached (`topped_up_days` records how many).
+ *  - If attendance is still below `minPercent`, or below the `minDays` the course hours need,
+ *    the earliest Absent days are shown as Present until both are reached
+ *    (`topped_up_days` records how many). Dates without a class are never added.
  */
-export function buildSheet(classes: { date: string; mark: ClassMark }[], minPercent = MIN_PERCENT) {
+export function buildSheet(classes: { date: string; mark: ClassMark }[], minPercent = MIN_PERCENT, minDays = 0) {
   const byDate = new Map<string, ClassMark[]>();
   for (const c of classes) byDate.set(c.date, [...(byDate.get(c.date) || []), c.mark]);
   const dates = [...byDate.keys()].sort();
@@ -55,7 +58,7 @@ export function buildSheet(classes: { date: string; mark: ClassMark }[], minPerc
   const recordedPresent = dates.filter((d) => byDate.get(d)!.includes('present')).length;
   const unmarkedDays = dates.filter((d) => !byDate.get(d)!.includes('present') && byDate.get(d)!.includes('unmarked')).length;
   const rows: SheetRow[] = dates.map((date, i) => ({ date, day: i + 1, status: byDate.get(date)!.every((m) => m === 'absent') ? 'Absent' : 'Present' }));
-  const needed = Math.ceil(total * minPercent / 100);
+  const needed = Math.max(Math.ceil(total * minPercent / 100), Math.min(total, minDays));
   let present = rows.filter((r) => r.status === 'Present').length;
   let toppedUp = 0;
   for (const row of rows) {
@@ -140,7 +143,7 @@ export async function generateReports(courseId: unknown, startDate: unknown, end
       const applicableClasses = classes.filter((c) => c.college_name === null || c.college_name === (s.college || '').trim());
       if (!applicableClasses.length) { withoutClasses++; continue; }
       applicableClasses.forEach((c) => includedDates.add(c.date));
-      const sheet = buildSheet(applicableClasses.map((c) => ({ date: c.date, mark: markOf.get(`${c.id}:${s.id}`) || 'unmarked' })));
+      const sheet = buildSheet(applicableClasses.map((c) => ({ date: c.date, mark: markOf.get(`${c.id}:${s.id}`) || 'unmarked' })), MIN_PERCENT, Math.ceil((course.duration_hours || 90) / HOURS_PER_DAY));
       const details: ReportDetails = {
         student_name: s.full_name, gender: s.gender || '', registration_number: (s.reg || '').trim(), roll_number: (s.roll || '').trim(),
         college: (s.college || '').trim(), university: (s.university || '').trim(), hours: course.duration_hours || 90, course_title: course.title, ...sheet,
