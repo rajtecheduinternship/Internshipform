@@ -23,6 +23,9 @@ const rep = (n, m) => Array(n).fill(m);
   // Rows are chronological and numbered from 1 regardless of input order.
   r = buildSheet([{ date: '2026-03-05', mark: 'present' }, { date: '2026-03-01', mark: 'present' }]);
   assert.deepEqual(r.rows.map((x) => [x.date, x.day]), [['2026-03-01', 1], ['2026-03-05', 2]]);
+  // 90 course hours need 20 days: absences are raised even when 90% is already met, never beyond the class dates.
+  r = buildSheet(days([...rep(19, 'present'), 'absent', 'absent']), 90, 20); assert.equal(r.sheet.present, 20); assert.equal(r.topped_up_days, 1); assert.equal(r.recorded.present, 19);
+  assert.equal(buildSheet(days(rep(11, 'absent')), 90, 20).sheet.present, 11);
   assert.equal(buildSheet([]).sheet.percent, 0);
   console.log('attendance report rules ok');
 })();
