@@ -7,6 +7,8 @@ const dmy = (value: string | Date) => {
   const iso = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : new Date(value).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`;
 };
+/** Daily internship timing printed against every day attended (4 hours 30 minutes). */
+const CLASS_TIME = '1:30 PM - 6:00 PM';
 type Word = { text: string; bold: boolean; width: number };
 
 /** Builds the "Internship Attendance Sheet" on the company letterhead. All values come from the stored report snapshot. */
@@ -60,22 +62,20 @@ export function generateAttendancePDF(report: SheetReport): Buffer {
     y += 8.2;
   });
 
-  // Table, same three columns and title row as the Word template. The sheet is always one page:
-  // signature below the table if it fits, else beside it, else long ranges are split into side-by-side columns.
+  // Table with its title row. The sheet is always one page: the student signature and the seal share a band
+  // under the table, rows shrink to fit, and long ranges are split into side-by-side columns.
   const sealW = 46, sealH = sealW * SEAL.height / SEAL.width, signH = sealH + 8;
   const bottom = 290, titleH = rowH + 0.6, minRowH = 4.6;
-  const top = y + 3, room = bottom - top - titleH; // room for the column headings and rows
+  const top = y + 3, room = bottom - top - titleH - signH; // for the column headings and rows
   const n = d.rows.length;
-  const fitsBelow = (n + 1) * rowH + signH <= room;
-  const beside = !fitsBelow && room / (n + 1) >= minRowH;
   let columns = 1;
-  if (!fitsBelow && !beside) for (columns = 2; columns < 4 && (room - signH) / (Math.ceil(n / columns) + 1) < minRowH; columns++);
+  while (columns < 3 && room / (Math.ceil(n / columns) + 1) < minRowH) columns++;
   const perColumn = Math.ceil(n / columns);
-  const h = Math.min(rowH, (beside ? room : room - signH) / (perColumn + 1));
-  const gapX = 4, base = [38, 32, 36];
-  const tw = columns === 1 ? 106 : (right - left - gapX * (columns - 1)) / columns;
-  const tx = columns === 1 ? 30 : left;
-  const cols = base.map((w) => w * tw / 106);
+  const h = Math.min(rowH, room / (perColumn + 1));
+  const gapX = 4, base = [30, 20, 42, 28], baseW = base.reduce((a, b) => a + b, 0);
+  const tw = columns === 1 ? 140 : (right - left - gapX * (columns - 1)) / columns;
+  const tx = columns === 1 ? (W - tw) / 2 : left;
+  const cols = base.map((w) => w * tw / baseW);
   const tableW = columns * tw + gapX * (columns - 1);
   const size = Math.min(11.5, h * 2.1, tw * 0.22);
 
@@ -95,14 +95,18 @@ export function generateAttendancePDF(report: SheetReport): Buffer {
   };
   for (let c = 0; c < columns; c++) {
     const x = tx + c * (tw + gapX);
-    tableRow(['Date', 'Days', 'Attendance'], x, top + titleH, true);
-    d.rows.slice(c * perColumn, (c + 1) * perColumn).forEach((row, i) => tableRow([dmy(row.date), `Day-${row.day}`, row.status], x, top + titleH + (i + 1) * h));
+    tableRow(['Date', 'Days', 'Time', 'Attendance'], x, top + titleH, true);
+    d.rows.slice(c * perColumn, (c + 1) * perColumn).forEach((row, i) =>
+      tableRow([dmy(row.date), `Day-${row.day}`, row.status === 'Present' ? CLASS_TIME : '-', row.status], x, top + titleH + (i + 1) * h));
   }
   const tableEnd = top + titleH + (perColumn + 1) * h;
 
-  // Seal + signature label.
-  const sy = beside ? Math.min(Math.max(top, tableEnd - sealH - 6), bottom - signH) : Math.min(tableEnd - (columns === 1 ? 4 : 0), bottom - signH + 1);
+  // Left: blank line the student signs on the printout. Right: seal + signature label.
+  const sy = Math.min(tableEnd + 0.5, bottom - signH + 1), labelY = sy + sealH + 6;
   doc.addImage(SEAL.data, 'JPEG', 140, sy, sealW, sealH);
-  doc.setFont('times', 'normal'); doc.setFontSize(13); doc.text('Signature & Seal', 143, sy + sealH + 6);
+  doc.setFont('times', 'normal'); doc.setFontSize(13);
+  doc.line(left, labelY - 6, left + 58, labelY - 6);
+  doc.text("Student's Signature", left + 29, labelY, { align: 'center' });
+  doc.text('Signature & Seal', 143, labelY);
   return Buffer.from(doc.output('arraybuffer'));
 }
